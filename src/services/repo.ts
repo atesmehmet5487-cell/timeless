@@ -9,7 +9,9 @@
  *
  * UI yalnızca bu arayüzü bilir.
  */
+import type { NumberChange } from '../domain/numbering';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
+import type { VaultData, VaultStore } from './vault';
 
 /** Çöp kutusundaki kayıtların kalıcı silinmeden önce bekleme süresi. */
 export const TRASH_RETENTION_DAYS = 30;
@@ -21,6 +23,8 @@ export interface BackupData {
   overrides: Override[];
   contacts: Contact[];
   settings: Settings;
+  /** Şifre kasası — yalnızca şifreli metin. Eski yedeklerde yoktur. */
+  vault?: VaultData;
 }
 
 export interface Repository {
@@ -30,6 +34,8 @@ export interface Repository {
   listPayments(opts?: { includeDeleted?: boolean; includeArchived?: boolean }): Promise<Payment[]>;
   getPayment(id: string): Promise<Payment | undefined>;
   savePayment(payment: Payment): Promise<void>;
+  /** Yalnızca sıra numaralarını yazar; kaydın geri kalanına dokunmaz. */
+  setNumbers(changes: NumberChange[]): Promise<void>;
   /** Çöp kutusuna taşır (geri alınabilir). */
   trashPayment(id: string): Promise<void>;
   restorePayment(id: string): Promise<void>;
@@ -47,6 +53,8 @@ export interface Repository {
   listContacts(): Promise<Contact[]>;
   saveContact(contact: Contact): Promise<void>;
   deleteContact(id: string): Promise<void>;
+
+  readonly vault: VaultStore;
 
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;

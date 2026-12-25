@@ -16,6 +16,8 @@ export interface Database {
   overrides: Record<string, unknown>[];
   contacts: Record<string, unknown>[];
   settings: Record<string, unknown> | null;
+  /** Şifre kasası (yalnızca şifreli metin); eski dosyalarda yoktur. */
+  vault?: Record<string, unknown>;
 }
 
 const EMPTY: Database = {

@@ -22,16 +22,19 @@ import {
   getDoc,
   getDocs,
   onSnapshot,
+  runTransaction,
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
 import * as D from '../domain/date';
+import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
 import { cloudDb, currentTeamId } from './cloud';
 import { TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import { VaultExistsError, type VaultEntry, type VaultMeta, type VaultStore } from './vault';
 
-type Collection = 'payments' | 'overrides' | 'contacts';
+type Collection = 'payments' | 'overrides' | 'contacts' | 'vault';
 
 function teamPath(name: Collection | 'settings'): string {
   return `teams/${currentTeamId()}/${name}`;
@@ -46,7 +49,49 @@ function clean(value: object): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Kasa bilgisi, kayıtlarla aynı koleksiyonda `_meta` belgesindedir. Tek belge
+ * okuması (getDoc) çevrimdışıyken önbellekte yoksa hata verir ve açılışı
+ * durdururdu; koleksiyon okuması vermez.
+ */
+const vaultMetaRef = () => doc(cloudDb(), teamPath('vault'), '_meta');
+
 export class FirestoreRepository implements Repository {
+  readonly vault: VaultStore = {
+    read: async () => {
+      const all = await this.readAll<VaultMeta | VaultEntry>('vault');
+      return {
+        meta: all.find((item): item is VaultMeta => 'salt' in item) ?? null,
+        entries: all.filter((item): item is VaultEntry => !('salt' in item)),
+      };
+    },
+    // İşlem (transaction) sunucuya sorar: çevrimdışı bir cihaz, öbürünün
+    // kurduğu kasanın anahtarının üzerine yazamaz.
+    saveMeta: (meta) =>
+      runTransaction(cloudDb(), async (tx) => {
+        const current = await tx.get(vaultMetaRef());
+        if (current.exists() && (current.data() as VaultMeta).id !== meta.id) {
+          throw new VaultExistsError();
+        }
+        tx.set(vaultMetaRef(), clean(meta));
+      }),
+    saveEntry: async (entry) => {
+      await setDoc(doc(cloudDb(), teamPath('vault'), entry.id), clean(entry));
+    },
+    clear: async () => {
+      const refs = (await this.vault.read()).entries.map((entry) =>
+        doc(cloudDb(), teamPath('vault'), entry.id),
+      );
+      // Kasa bilgisi en son silinir: yarıda kalırsa işlem yeniden denenebilsin
+      refs.push(vaultMetaRef());
+      for (let i = 0; i < refs.length; i += 450) {
+        const batch = writeBatch(cloudDb());
+        for (const ref of refs.slice(i, i + 450)) batch.delete(ref);
+        await batch.commit();
+      }
+    },
+  };
+
   async init(): Promise<void> {
     // Firestore bağlantısı ilk erişimde kurulur; ayrı hazırlık gerekmiyor.
     cloudDb();
@@ -74,6 +119,17 @@ export class FirestoreRepository implements Repository {
 
   async savePayment(payment: Payment): Promise<void> {
     await setDoc(doc(cloudDb(), teamPath('payments'), payment.id), clean(payment));
+  }
+
+  async setNumbers(changes: NumberChange[]): Promise<void> {
+    for (let i = 0; i < changes.length; i += 450) {
+      const batch = writeBatch(cloudDb());
+      // update: kayıt bu arada kalıcı silindiyse yarım belge olarak dirilmesin
+      for (const { id, no } of changes.slice(i, i + 450)) {
+        batch.update(doc(cloudDb(), teamPath('payments'), id), { no });
+      }
+      await batch.commit();
+    }
   }
 
   async trashPayment(id: string): Promise<void> {
@@ -217,6 +273,7 @@ export class FirestoreRepository implements Repository {
       onSnapshot(collection(db, teamPath('overrides')), changed),
       onSnapshot(collection(db, teamPath('contacts')), changed),
       onSnapshot(doc(db, teamPath('settings'), 'team'), changed),
+      onSnapshot(collection(db, teamPath('vault')), changed),
     ];
     return () => {
       clearTimeout(timer);

@@ -13,6 +13,7 @@
  * Ayarlar yalnızca bulut boşken taşınır; doluysa ekibin ayarları esastır.
  */
 import type { BackupData, Repository } from './repo';
+import { mergeVault } from './vault';
 
 export interface MigrationResult {
   moved: boolean;
@@ -61,7 +62,11 @@ export async function migrateLocalToCloud(
   );
   const contacts = backup.contacts.filter((c) => !existing.contacts.has(c.id));
 
-  for (const payment of payments) await cloud.savePayment(payment);
+  // Bulutta numara dağıtılmışsa cihazın numaraları çakışır; taşınanlar
+  // numarasız gider ve listenin sonundan yeni numara alır.
+  for (const payment of payments) {
+    await cloud.savePayment(cloudWasEmpty ? payment : { ...payment, no: undefined });
+  }
   for (const override of overrides) await cloud.saveOverride(override);
   for (const contact of contacts) await cloud.saveContact(contact);
 
@@ -74,4 +79,17 @@ export async function migrateLocalToCloud(
     overrides: overrides.length,
     contacts: contacts.length,
   };
+}
+
+/**
+ * Cihazdaki şifre kasasını buluta taşır; başarınca cihazdaki kopyayı siler
+ * (yoksa bulutta sıfırlanan kasa bir sonraki açılışta geri gelirdi).
+ *
+ * Bulutta başka şifreli ayrı bir kasa varsa ikisine de dokunulmaz ve true
+ * döner; ekranda bunun açıklaması gösterilir.
+ */
+export async function migrateVaultToCloud(local: Repository, cloud: Repository): Promise<boolean> {
+  const result = await mergeVault(await local.vault.read(), cloud.vault);
+  if (result === 'birleşti') await local.vault.clear();
+  return result === 'farklı-kasa';
 }

@@ -71,10 +71,14 @@ export function BackupSection({
       const summary = await restoreBackup(store.repo, pending.data, mode);
       await store.reload();
       setPending(null);
+      const vaultNote =
+        summary.vault === 'farklı-kasa'
+          ? ' Yedekteki şifre kasası atlandı: burada başka bir kasa var.'
+          : '';
       onResult(
-        mode === 'replace'
-          ? `Geri yüklendi — ${summary.payments} kayıt`
-          : `Birleştirildi — ${summary.payments} kayıt işlendi`,
+        (mode === 'replace'
+          ? `Geri yüklendi — ${summary.payments} kayıt.`
+          : `Birleştirildi — ${summary.payments} kayıt işlendi.`) + vaultNote,
       );
     } catch (error) {
       onResult(error instanceof Error ? error.message : 'Geri yüklenemedi');

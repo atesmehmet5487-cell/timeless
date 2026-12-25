@@ -11,8 +11,10 @@
  * varsayılana düşüyordu. Burada ortak alanlar buluttan, geri kalanı cihazdan
  * okunur; yazarken ikisine birden gider.
  */
+import type { NumberChange } from '../domain/numbering';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
 import type { BackupData, Repository } from './repo';
+import type { VaultStore } from './vault';
 
 /** Ekiple paylaşılan ayar alanları. */
 const SHARED_KEYS = [
@@ -60,6 +62,9 @@ export class CloudWithDeviceSettings implements Repository {
 
   /* Geri kalan her şey doğrudan buluta ------------------------------- */
 
+  get vault(): VaultStore {
+    return this.cloud.vault;
+  }
   init(): Promise<void> {
     return this.cloud.init();
   }
@@ -74,6 +79,9 @@ export class CloudWithDeviceSettings implements Repository {
   }
   savePayment(payment: Payment): Promise<void> {
     return this.cloud.savePayment(payment);
+  }
+  setNumbers(changes: NumberChange[]): Promise<void> {
+    return this.cloud.setNumbers(changes);
   }
   trashPayment(id: string): Promise<void> {
     return this.cloud.trashPayment(id);

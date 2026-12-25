@@ -1,5 +1,6 @@
 /** Ortak küçük bileşenler. */
 import type { ReactNode } from 'react';
+import { useBack } from '../services/back';
 
 export function Button({
   children,
@@ -64,6 +65,7 @@ export function Sheet({
   onClose: () => void;
   children: ReactNode;
 }) {
+  useBack(open, onClose);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">

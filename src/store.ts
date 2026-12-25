@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as D from './domain/date';
+import { missingNumbers, nextNumber, withNumbers } from './domain/numbering';
 import { createPayment, type NewPaymentInput } from './domain/payment';
 import { buildReminders } from './domain/reminders';
 import { buildOccurrences, dayPlan, makeOverride } from './domain/schedule';
@@ -12,10 +13,11 @@ import { DEFAULT_SETTINGS } from './domain/types';
 import type { Contact, ISODate, Occurrence, Override, Payment, Settings } from './domain/types';
 import type { CloudUser } from './services/cloud';
 import { isCloudConfigured } from './services/cloudConfig';
-import { migrateLocalToCloud } from './services/migrate';
+import { migrateLocalToCloud, migrateVaultToCloud } from './services/migrate';
 import { getNotifier } from './services/notify';
 import { getCloudRepository, getLocalRepository } from './services/platform';
 import type { Repository } from './services/repo';
+import type { VaultData } from './services/vault';
 
 export interface StoreState {
   ready: boolean;
@@ -24,6 +26,8 @@ export interface StoreState {
   overrides: Override[];
   contacts: Contact[];
   settings: Settings;
+  /** Şifre kasası — içerik şifreli durur, yalnızca kasa ekranında açılır. */
+  vault: VaultData;
 }
 
 /** Verinin nerede tutulduğu. */
@@ -36,6 +40,8 @@ export function useStore() {
   const [repo, setRepo] = useState<Repository>(() => getLocalRepository());
   const [mode, setMode] = useState<DataMode>('local');
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  /** Cihazda, buluttakinden ayrı bir şifre kasası kaldı mı? */
+  const [vaultConflict, setVaultConflict] = useState(false);
 
   const [state, setState] = useState<StoreState>({
     ready: false,
@@ -44,18 +50,38 @@ export function useStore() {
     overrides: [],
     contacts: [],
     settings: DEFAULT_SETTINGS,
+    vault: { meta: null, entries: [] },
   });
 
   const reload = useCallback(async () => {
     // Çöp kutusu ve arşiv ekranları da bu listeden beslenir; ayıklama
     // domain/schedule.activePayments içinde yapılır.
-    const [payments, overrides, contacts, settings] = await Promise.all([
+    const [stored, overrides, contacts, settings, vault] = await Promise.all([
       repo.listPayments({ includeArchived: true, includeDeleted: true }),
       repo.listOverrides(),
       repo.listContacts(),
       repo.getSettings(),
+      repo.vault.read(),
     ]);
-    setState((s) => ({ ...s, ready: true, today: D.today(), payments, overrides, contacts, settings }));
+    // Numarasız kayıtlar (eski sürümden kalanlar) burada numara alır. Yazma
+    // beklenmez: çevrimdışıyken bulut yazması bitmez, ekran takılmasın.
+    const changes = missingNumbers(stored);
+    if (changes.length > 0) {
+      repo.setNumbers(changes).catch(() => {
+        /* yazılamadıysa sonraki okumada yeniden denenir */
+      });
+    }
+    const payments = withNumbers(stored, changes);
+    setState((s) => ({
+      ...s,
+      ready: true,
+      today: D.today(),
+      payments,
+      overrides,
+      contacts,
+      settings,
+      vault,
+    }));
   }, [repo]);
 
   // Bulut oturumunu izle; giriş/çıkışta depo değişir.
@@ -89,7 +115,9 @@ export function useStore() {
           const cloud = await getCloudRepository();
           await cloud.init();
           const result = await migrateLocalToCloud(getLocalRepository(), cloud);
+          const conflict = await migrateVaultToCloud(getLocalRepository(), cloud);
           if (cancelled) return;
+          setVaultConflict(conflict);
           if (result.moved) {
             setCloudNotice(
               result.payments > 0
@@ -118,6 +146,7 @@ export function useStore() {
       } else {
         setRepo(getLocalRepository());
         setMode('local');
+        setVaultConflict(false);
       }
     })();
     return () => {
@@ -184,12 +213,15 @@ export function useStore() {
 
   const addPayment = useCallback(
     async (input: NewPaymentInput) => {
-      const payment = createPayment(input, state.settings);
+      const payment = {
+        ...createPayment(input, state.settings),
+        no: nextNumber(state.payments),
+      };
       await repo.savePayment(payment);
       await reload();
       return payment;
     },
-    [repo, reload, state.settings],
+    [repo, reload, state.settings, state.payments],
   );
 
   const updatePayment = useCallback(
@@ -316,6 +348,7 @@ export function useStore() {
     session,
     cloudConfigured: isCloudConfigured(),
     cloudNotice,
+    vaultConflict,
     dismissCloudNotice: () => setCloudNotice(null),
     uploadDeviceRecords,
     signOut,

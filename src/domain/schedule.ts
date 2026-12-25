@@ -90,13 +90,16 @@ export function buildOccurrences(
   return sortOccurrences(out);
 }
 
-/** Gün → saat → başlık sırası. Gecikmişler en eskiden yeniye. */
+/** Gün → sıra numarası (giriş sırası). Gecikmişler en eskiden yeniye. */
 export function sortOccurrences(list: Occurrence[]): Occurrence[] {
   return [...list].sort((a, b) => {
     if (a.date !== b.date) return D.compare(a.date, b.date);
-    const ta = a.payment.remindAt ?? '';
-    const tb = b.payment.remindAt ?? '';
-    if (ta !== tb) return ta < tb ? -1 : 1;
+    const na = a.payment.no ?? Infinity;
+    const nb = b.payment.no ?? Infinity;
+    if (na !== nb) return na < nb ? -1 : 1;
+    const ca = a.payment.createdAt;
+    const cb = b.payment.createdAt;
+    if (ca !== cb) return ca < cb ? -1 : 1;
     return a.payment.title.localeCompare(b.payment.title, 'tr');
   });
 }

@@ -7,6 +7,7 @@
  */
 import * as D from '../domain/date';
 import type { BackupData, Repository } from './repo';
+import { mergeVault, type VaultMergeResult } from './vault';
 
 export const BACKUP_VERSION = 1;
 
@@ -45,7 +46,7 @@ export function summarize(data: BackupData): BackupSummary {
 
 /** Tüm veriyi dosyaya indirir ve özetini döndürür. */
 export async function exportBackup(repo: Repository): Promise<BackupSummary> {
-  const data = await repo.exportAll();
+  const data = { ...(await repo.exportAll()), vault: await repo.vault.read() };
   download(JSON.stringify(data, null, 2), backupFileName());
   return summarize(data);
 }
@@ -82,6 +83,7 @@ export async function readBackupFile(file: File): Promise<BackupData> {
     overrides: data.overrides,
     contacts: data.contacts ?? [],
     settings: data.settings as BackupData['settings'],
+    vault: data.vault,
   };
 }
 
@@ -89,12 +91,16 @@ export async function readBackupFile(file: File): Promise<BackupData> {
  * Yedeği uygular.
  * 'replace' mevcut her şeyi siler, 'merge' aynı kimlikleri güncelleyip
  * kalanları korur — iki cihazı birleştirirken bu gerekir.
+ *
+ * Şifre kasası iki durumda da silinmez, yalnızca eklenir: üzerine yazılan
+ * kasa geri getirilemez. Yedekteki kasa başka bir kasaysa atlanır.
  */
 export async function restoreBackup(
   repo: Repository,
   data: BackupData,
   mode: 'replace' | 'merge',
-): Promise<BackupSummary> {
+): Promise<BackupSummary & { vault: VaultMergeResult }> {
   await repo.importAll(data, mode);
-  return summarize(data);
+  const vault = data.vault ? await mergeVault(data.vault, repo.vault) : 'boş';
+  return { ...summarize(data), vault };
 }

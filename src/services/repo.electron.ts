@@ -6,9 +6,11 @@
  * her işlemde dosyanın tamamı okunup yazılır — indeks/karmaşık sorgu yok.
  */
 import * as D from '../domain/date';
+import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
 import { TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import { VaultExistsError, type VaultData, type VaultStore } from './vault';
 
 interface RawDatabase {
   version: 1;
@@ -16,6 +18,7 @@ interface RawDatabase {
   overrides: Override[];
   contacts: Contact[];
   settings: Settings | null;
+  vault: VaultData;
 }
 
 interface ElectronDbBridge {
@@ -32,6 +35,26 @@ function bridge(): ElectronDbBridge {
 export class ElectronRepository implements Repository {
   private cache: RawDatabase | null = null;
 
+  readonly vault: VaultStore = {
+    read: async () => {
+      const { vault } = await this.load();
+      return { meta: vault.meta, entries: [...vault.entries] };
+    },
+    saveMeta: (meta) =>
+      this.save(({ vault }) => {
+        if (vault.meta && vault.meta.id !== meta.id) throw new VaultExistsError();
+        vault.meta = meta;
+      }),
+    saveEntry: (entry) =>
+      this.save(({ vault }) => {
+        vault.entries = mergeById(vault.entries, [entry]);
+      }),
+    clear: () =>
+      this.save((data) => {
+        data.vault = { meta: null, entries: [] };
+      }),
+  };
+
   private async load(): Promise<RawDatabase> {
     if (!this.cache) {
       const data = await bridge().read();
@@ -41,6 +64,7 @@ export class ElectronRepository implements Repository {
         overrides: data.overrides ?? [],
         contacts: data.contacts ?? [],
         settings: data.settings ?? null,
+        vault: data.vault ?? { meta: null, entries: [] },
       };
     }
     return this.cache;
@@ -75,6 +99,13 @@ export class ElectronRepository implements Repository {
       const index = data.payments.findIndex((p) => p.id === payment.id);
       if (index === -1) data.payments.push(payment);
       else data.payments[index] = payment;
+    });
+  }
+
+  async setNumbers(changes: NumberChange[]): Promise<void> {
+    await this.save((data) => {
+      const map = new Map(changes.map((c) => [c.id, c.no]));
+      for (const payment of data.payments) payment.no = map.get(payment.id) ?? payment.no;
     });
   }
 

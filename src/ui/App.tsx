@@ -3,6 +3,7 @@ import * as D from '../domain/date';
 import { createPayment, findDuplicate, type NewPaymentInput } from '../domain/payment';
 import { speakableSummary } from '../domain/summary';
 import type { ISODate, Occurrence, Payment } from '../domain/types';
+import { listenBackButton, useBack } from '../services/back';
 import { registerNotificationActions } from '../services/notify';
 import { speak, stopSpeaking, warmUpVoices } from '../services/tts';
 import { useStore } from '../store';
@@ -18,8 +19,9 @@ import { PaymentSheet, draftFromPayment, emptyDraft, type PaymentDraft } from '.
 import { TodayScreen } from './TodayScreen';
 import { TitleBar } from './TitleBar';
 import { Toast, useToast } from './Toast';
+import { VaultScreen } from './VaultScreen';
 
-type Tab = 'today' | 'payments' | 'report' | 'settings';
+type Tab = 'today' | 'payments' | 'report' | 'vault' | 'settings';
 
 /** Üst bardaki hızlı eylem simgesi. */
 function IconButton({
@@ -68,6 +70,11 @@ export function App() {
   const [unlocked, setUnlocked] = useState(false);
 
   useEffect(() => warmUpVoices(), []);
+
+  // Geri tuşu: önce açık panel kapanır, sonra Bugün'e dönülür, oradan çıkılır
+  useEffect(() => listenBackButton(), []);
+  const locked = !!store.settings.pinHash && !unlocked;
+  useBack(tab !== 'today' && !locked, () => setTab('today'));
 
   // İlk girişte cihaz kayıtları buluta taşındıysa kullanıcıya söyle
   useEffect(() => {
@@ -147,7 +154,7 @@ export function App() {
     return <div className="grid h-full place-items-center text-muted">Yükleniyor…</div>;
   }
 
-  if (store.settings.pinHash && !unlocked) {
+  if (store.settings.pinHash && locked) {
     return (
       <div className="flex h-full flex-col">
         <TitleBar />
@@ -155,6 +162,23 @@ export function App() {
       </div>
     );
   }
+
+  const quickActions = (
+    <>
+      <IconButton label="Günün listesini sesli oku" onClick={() => readAloud()}>
+        🔊
+      </IconButton>
+      <IconButton
+        label="Günün planını gönder"
+        onClick={() => {
+          setShareDate(date);
+          setShareOpen(true);
+        }}
+      >
+        📄
+      </IconButton>
+    </>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -171,23 +195,24 @@ export function App() {
       {/*
         Dar telefonlarda sekmeler + simgeler yan yana sığmıyordu: önce "gönder"
         simgesi ekranın dışında kaldı, sonra "Ayarlar" sekmesi "Aya" diye
-        kesildi. Mikrofon simgesi kalktı, sekme iç boşlukları daraldı; sekmeler
-        yine de sığmazsa yatay kayar, simgeler hiçbir zaman daralmaz.
+        kesildi. Bu yüzden 480px altında simgeler alttaki "Ödeme ekle"
+        düğmesinin yanına iner, üst satır sekmelere kalır.
       */}
       <header className="safe-top sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-canvas/90 px-3 py-2.5 max-[360px]:gap-1.5 max-[360px]:px-2 backdrop-blur">
-        <nav className="no-scrollbar flex min-w-0 gap-0.5 overflow-x-auto rounded-xl bg-surface-2 p-1 text-xs">
+        <nav className="no-scrollbar flex min-w-0 max-[479px]:flex-1 gap-0.5 overflow-x-auto rounded-xl bg-surface-2 p-1 text-xs">
           {(
             [
               ['today', 'Bugün'],
               ['payments', 'Kayıtlar'],
               ['report', 'Gider'],
+              ['vault', 'Şifreler'],
               ['settings', 'Ayarlar'],
             ] as [Tab, string][]
           ).map(([value, label]) => (
             <button
               key={value}
               onClick={() => setTab(value)}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-1.5 max-[360px]:px-1.5 font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-lg max-[479px]:flex-auto px-2 py-1.5 max-[360px]:px-1.5 font-medium transition ${
                 tab === value ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'
               }`}
             >
@@ -196,20 +221,7 @@ export function App() {
           ))}
         </nav>
 
-        <div className="flex shrink-0 gap-1">
-          <IconButton label="Günün listesini sesli oku" onClick={() => readAloud()}>
-            🔊
-          </IconButton>
-          <IconButton
-            label="Günün planını gönder"
-            onClick={() => {
-              setShareDate(date);
-              setShareOpen(true);
-            }}
-          >
-            📄
-          </IconButton>
-        </div>
+        <div className="flex shrink-0 gap-1 max-[479px]:hidden">{quickActions}</div>
       </header>
 
       <main className="flex-1 overflow-y-auto px-4 py-4">
@@ -231,19 +243,23 @@ export function App() {
         )}
         {tab === 'payments' && <PaymentsScreen store={store} onEdit={openEdit} />}
         {tab === 'report' && <ReportScreen store={store} onResult={show} />}
+        {tab === 'vault' && <VaultScreen store={store} onToast={show} />}
         {tab === 'settings' && (
           <SettingsScreen store={store} onToast={show} onOpenAuth={() => setAuthOpen(true)} />
         )}
       </main>
 
       {/* Geniş ekranda düğme tüm genişliği kaplamasın */}
-      <div className="safe-bottom border-t border-line bg-surface/90 px-4 py-3 backdrop-blur">
-        <div className="mx-auto lg:max-w-sm">
-          <Button variant="primary" size="lg" full onClick={openNew}>
-            + Ödeme ekle
-          </Button>
+      {tab !== 'vault' && (
+        <div className="safe-bottom border-t border-line bg-surface/90 px-4 py-3 backdrop-blur">
+          <div className="mx-auto flex items-center gap-2 lg:max-w-sm">
+            <Button variant="primary" size="lg" full onClick={openNew}>
+              + Ödeme ekle
+            </Button>
+            <div className="flex shrink-0 gap-1 min-[480px]:hidden">{quickActions}</div>
+          </div>
         </div>
-      </div>
+      )}
 
       {sheet && (
         <PaymentSheet

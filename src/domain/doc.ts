@@ -61,6 +61,7 @@ function money(value: number, currency: Currency): DocCell {
 
 export function planToDoc(report: ReportData): DocTable {
   const columns: DocColumn[] = [
+    { label: 'NO', align: 'center', width: 26, excelWidth: 6 },
     { label: 'TARİH', align: 'center', width: 62, excelWidth: 13 },
     { label: 'ÖDEME', align: 'left', width: '*', excelWidth: 38 },
     { label: 'KATEGORİ', align: 'center', width: 78, excelWidth: 14 },
@@ -78,6 +79,7 @@ export function planToDoc(report: ReportData): DocTable {
   const rows = report.rows.map((row): DocCell[] => {
     const tone: CellTone = row.paid ? 'paid' : row.overdue ? 'overdue' : 'normal';
     return [
+      { text: String(row.no), number: row.no, align: 'center', tone },
       { text: row.dateText, align: 'center', tone },
       { text: row.title, align: 'left', tone, bold: !row.paid },
       { text: row.category, align: 'center', tone },

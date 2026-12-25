@@ -1,9 +1,16 @@
 /** IndexedDB (Dexie) tabanlı depo — Android ve tarayıcı için. */
 import Dexie, { type EntityTable } from 'dexie';
 import * as D from '../domain/date';
+import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
 import { TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import { VaultExistsError, type VaultEntry, type VaultMeta, type VaultStore } from './vault';
+
+interface VaultMetaRow {
+  key: 'vault';
+  value: VaultMeta;
+}
 
 interface SettingsRow {
   key: 'settings';
@@ -15,6 +22,8 @@ class TimelessDB extends Dexie {
   overrides!: EntityTable<Override, 'id'>;
   contacts!: EntityTable<Contact, 'id'>;
   settings!: EntityTable<SettingsRow, 'key'>;
+  vaultMeta!: EntityTable<VaultMetaRow, 'key'>;
+  vaultEntries!: EntityTable<VaultEntry, 'id'>;
 
   constructor() {
     super('timeless');
@@ -24,11 +33,33 @@ class TimelessDB extends Dexie {
       contacts: 'id, name',
       settings: 'key',
     });
+    this.version(2).stores({ vaultMeta: 'key', vaultEntries: 'id' });
   }
 }
 
 export class DexieRepository implements Repository {
   private db = new TimelessDB();
+
+  readonly vault: VaultStore = {
+    read: async () => ({
+      meta: (await this.db.vaultMeta.get('vault'))?.value ?? null,
+      entries: await this.db.vaultEntries.toArray(),
+    }),
+    saveMeta: (meta) =>
+      this.db.transaction('rw', this.db.vaultMeta, async () => {
+        const current = await this.db.vaultMeta.get('vault');
+        if (current && current.value.id !== meta.id) throw new VaultExistsError();
+        await this.db.vaultMeta.put({ key: 'vault', value: meta });
+      }),
+    saveEntry: async (entry) => {
+      await this.db.vaultEntries.put(entry);
+    },
+    clear: () =>
+      this.db.transaction('rw', this.db.vaultMeta, this.db.vaultEntries, async () => {
+        await this.db.vaultEntries.clear();
+        await this.db.vaultMeta.clear();
+      }),
+  };
 
   async init(): Promise<void> {
     await this.db.open();
@@ -51,6 +82,12 @@ export class DexieRepository implements Repository {
 
   async savePayment(payment: Payment): Promise<void> {
     await this.db.payments.put(payment);
+  }
+
+  async setNumbers(changes: NumberChange[]): Promise<void> {
+    await this.db.transaction('rw', this.db.payments, async () => {
+      for (const { id, no } of changes) await this.db.payments.update(id, { no });
+    });
   }
 
   async trashPayment(id: string): Promise<void> {

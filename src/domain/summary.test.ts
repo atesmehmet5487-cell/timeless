@@ -27,9 +27,9 @@ function kira(): Payment {
 
 describe('bildirim metinleri', () => {
   it('başlıkta sayı ve toplam olur', () => {
-    const plan = dayPlan([kart(), kira()], [], TODAY, TODAY);
+    const plan = dayPlan([{ ...kart(), no: 1 }, { ...kira(), no: 2 }], [], TODAY, TODAY);
     expect(notificationTitle(plan, TODAY)).toBe('Bugün 2 ödeme — 13.500 ₺');
-    expect(notificationBody(plan)).toBe('Kira · Ziraat kart ödeme');
+    expect(notificationBody(plan)).toBe('Ziraat kart ödeme · Kira');
   });
 
   it('ödeme yoksa bunu söyler', () => {

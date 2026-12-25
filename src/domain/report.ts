@@ -12,7 +12,7 @@ import { categoryLabel, type CategorySettings } from './category';
 import type { Currency, ISODate, Occurrence, Override, Payment } from './types';
 
 export interface ReportRow {
-  /** Sıra numarası. */
+  /** Kaydın sıra numarası; numarasızsa satır sırası. */
   no: number;
   date: ISODate;
   /** "12.09.2026" */
@@ -73,7 +73,7 @@ function toRow(
   categories: CategorySettings,
 ): ReportRow {
   return {
-    no: index + 1,
+    no: o.payment.no ?? index + 1,
     date: o.date,
     dateText: D.formatShortTR(o.date),
     title: o.payment.title,

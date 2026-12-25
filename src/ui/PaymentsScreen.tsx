@@ -126,7 +126,10 @@ function PaymentCard({
     <div className={`rounded-2xl border border-line bg-surface p-3.5 ${payment.deletedAt ? 'opacity-60' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate font-medium">{payment.title}</p>
+          <p className="truncate font-medium">
+            {payment.no !== undefined && <span className="tnum text-muted">{payment.no}. </span>}
+            {payment.title}
+          </p>
           <p className="mt-0.5 text-xs text-muted">
             {describeRecurrence(payment)} · {categoryText}
             {next && <> · sıradaki: {D.formatShortTR(next)}</>}

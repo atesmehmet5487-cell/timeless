@@ -47,6 +47,8 @@ export type WeekendPolicy = 'none' | 'previousWorkday' | 'nextWorkday';
  */
 export interface Payment {
   id: string;
+  /** Otomatik sıra numarası (bkz. numbering.ts); listeler buna göre dizilir. */
+  no?: number;
   title: string;
   amount?: number;
   currency: Currency;

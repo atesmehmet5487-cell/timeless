@@ -66,9 +66,16 @@ vi.mock('firebase/firestore', () => {
             fake.docs.delete(ref.path);
             notify(ref.path);
           }),
+        update: (ref: { path: string }, value: Data) =>
+          ops.push(() => write(ref.path, value, { merge: true })),
         commit: async () => ops.forEach((op) => op()),
       };
     },
+    runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<unknown>) =>
+      run({
+        get: async (ref: { path: string }) => snapshotOf(ref.path),
+        set: (ref: { path: string }, value: Data) => write(ref.path, value),
+      }),
     onSnapshot: (
       ref: { path: string; kind: string },
       next: (snapshot: { metadata: { hasPendingWrites: boolean } }) => void,
@@ -211,5 +218,30 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('sıra numarası yazılırken kaydın geri kalanı değişmez', async () => {
+    await phone.savePayment(payment());
+    await computer.setNumbers([{ id: 'p1', no: 7 }]);
+    expect(await phone.getPayment('p1')).toEqual(payment({ no: 7 }));
+  });
+
+  it('kasa öbür cihazda görünür, ikinci bir kasa üzerine yazamaz', async () => {
+    const { createVault, openSecret, openVault, sealSecret } = await import('./vault');
+    const secret = { title: 'e-Devlet', username: '', password: 'gizli', note: '' };
+    const { meta, key } = await createVault('kasa-şifrem');
+    await phone.vault.saveMeta(meta);
+    await phone.vault.saveEntry(await sealSecret(key, secret));
+
+    const seen = await computer.vault.read();
+    expect(seen.meta).toEqual(meta);
+    const opened = await openVault(seen.meta!, 'kasa-şifrem');
+    expect(await openSecret(opened!, seen.entries[0])).toEqual(secret);
+
+    const other = await createVault('başka-kasa');
+    await expect(computer.vault.saveMeta(other.meta)).rejects.toThrow('zaten bir kasa var');
+
+    await computer.vault.clear();
+    expect(await phone.vault.read()).toEqual({ meta: null, entries: [] });
   });
 });
