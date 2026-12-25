@@ -4,7 +4,9 @@ android {
     namespace = "com.timeless.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.timeless.app"
+        // Play Store kaydı com.timeless54.app adıyla açıldı; mağaza paketi
+        // -PappId=com.timeless54.app ile derlenir.
+        applicationId project.findProperty("appId") ?: "com.timeless.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 7

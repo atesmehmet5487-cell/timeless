@@ -79,6 +79,19 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon
 
+      # Play Store paketi. İmzasız çıkar: yükleme anahtarı GitHub'a konmaz,
+      # paket indirildikten sonra bilgisayarda imzalanır.
+      - name: Mağaza paketi derle (AAB)
+        working-directory: android
+        run: ./gradlew bundleRelease -PappId=com.timeless54.app --no-daemon
+
+      - name: Mağaza paketini yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: timeless-play-imzasiz
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+
       - name: APK'yı yükle
         uses: actions/upload-artifact@v4
         with:
