@@ -1,10 +1,11 @@
 /** IndexedDB (Dexie) tabanlı depo — Android ve tarayıcı için. */
+import { isOldPaid } from '../domain/schedule';
 import Dexie, { type EntityTable } from 'dexie';
 import * as D from '../domain/date';
 import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
-import { TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import { keepDeviceSettings, TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
 import { VaultExistsError, type VaultEntry, type VaultMeta, type VaultStore } from './vault';
 
 interface VaultMetaRow {
@@ -138,7 +139,7 @@ export class DexieRepository implements Repository {
 
   async purgeOverridesBefore(date: ISODate): Promise<number> {
     const stale = await this.db.overrides
-      .filter((o) => o.status === 'paid' && (o.deferredTo ?? o.originalDate) < date)
+      .filter((o) => isOldPaid(o, date))
       .toArray();
     await this.db.overrides.bulkDelete(stale.map((o) => o.id));
     return stale.length;
@@ -176,6 +177,7 @@ export class DexieRepository implements Repository {
   }
 
   async importAll(data: BackupData, mode: 'replace' | 'merge'): Promise<void> {
+    const settings = keepDeviceSettings(data.settings, await this.getSettings());
     await this.db.transaction(
       'rw',
       [this.db.payments, this.db.overrides, this.db.contacts, this.db.settings],
@@ -190,7 +192,7 @@ export class DexieRepository implements Repository {
         await this.db.payments.bulkPut(data.payments);
         await this.db.overrides.bulkPut(data.overrides);
         await this.db.contacts.bulkPut(data.contacts);
-        await this.db.settings.put({ key: 'settings', value: data.settings });
+        await this.db.settings.put({ key: 'settings', value: settings });
       },
     );
   }

@@ -119,3 +119,30 @@ export function EmptyState({
     </div>
   );
 }
+
+/** Dokunması kolay, erişilebilir tik kutucuğu. */
+export function Checkbox({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 text-sm font-bold transition ${
+        checked
+          ? 'border-ok bg-ok text-white'
+          : 'border-line bg-surface-2 text-transparent hover:border-ok/60'
+      }`}
+    >
+      ✓
+    </button>
+  );
+}

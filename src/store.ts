@@ -9,6 +9,14 @@ import { missingNumbers, nextNumber, withNumbers } from './domain/numbering';
 import { createPayment, type NewPaymentInput } from './domain/payment';
 import { buildReminders } from './domain/reminders';
 import { buildOccurrences, dayPlan, makeOverride } from './domain/schedule';
+import {
+  applyUndo,
+  findOverride,
+  lastUndoFor,
+  paymentStamp,
+  pushUndo,
+  type UndoEntry,
+} from './domain/undo';
 import { DEFAULT_SETTINGS } from './domain/types';
 import type { Contact, ISODate, Occurrence, Override, Payment, Settings } from './domain/types';
 import type { CloudUser } from './services/cloud';
@@ -42,6 +50,9 @@ export function useStore() {
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
   /** Cihazda, buluttakinden ayrı bir şifre kasası kaldı mı? */
   const [vaultConflict, setVaultConflict] = useState(false);
+
+  /** Geri alınabilecek işlemler; program kapanınca ve hesap değişince boşalır. */
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
 
   const [state, setState] = useState<StoreState>({
     ready: false,
@@ -125,6 +136,7 @@ export function useStore() {
                 : 'Bu cihazdaki işaretlemeler buluta taşındı',
             );
           }
+          setUndoStack([]);
           setRepo(cloud);
           setMode('cloud');
         } catch (error) {
@@ -144,6 +156,7 @@ export function useStore() {
           }
         }
       } else {
+        setUndoStack([]);
         setRepo(getLocalRepository());
         setMode('local');
         setVaultConflict(false);
@@ -224,20 +237,45 @@ export function useStore() {
     [repo, reload, state.settings, state.payments],
   );
 
-  const updatePayment = useCallback(
-    async (payment: Payment) => {
-      await repo.savePayment({ ...payment, updatedAt: new Date().toISOString() });
+  /** Kaydı değiştirir ve önceki hâlini geri alma listesine koyar. */
+  const changePayment = useCallback(
+    async (id: string, action: string, gone: boolean, change: () => Promise<void>) => {
+      // Kopya: Windows deposu nesneyi yerinde değiştiriyor
+      const before = structuredClone(await repo.getPayment(id));
+      await change();
+      const after = await repo.getPayment(id);
+      if (before && after) {
+        const label = `"${before.title}" ${action}`;
+        const entry: UndoEntry = {
+          kind: 'payment',
+          label,
+          paymentId: id,
+          before,
+          after: paymentStamp(after),
+          gone,
+        };
+        setUndoStack((stack) => pushUndo(stack, entry));
+      }
       await reload();
     },
     [repo, reload],
   );
 
-  const trashPayment = useCallback(
-    async (id: string) => {
-      await repo.trashPayment(id);
-      await reload();
+  const updatePayment = useCallback(
+    (payment: Payment) => {
+      const archived = !!payment.archivedAt;
+      const was = !!state.payments.find((p) => p.id === payment.id)?.archivedAt;
+      const action = archived === was ? 'düzenlendi' : archived ? 'arşivlendi' : 'arşivden çıktı';
+      return changePayment(payment.id, action, archived && !was, () =>
+        repo.savePayment({ ...payment, updatedAt: new Date().toISOString() }),
+      );
     },
-    [repo, reload],
+    [repo, changePayment, state.payments],
+  );
+
+  const trashPayment = useCallback(
+    (id: string) => changePayment(id, 'silindi', true, () => repo.trashPayment(id)),
+    [repo, changePayment],
   );
 
   const restorePayment = useCallback(
@@ -256,25 +294,54 @@ export function useStore() {
     [repo, reload],
   );
 
-  /** Bir örneği ödendi/ertelendi/atlandı olarak işaretler. */
-  const setOccurrenceStatus = useCallback(
-    async (
-      occurrence: Occurrence,
-      patch: Parameters<typeof makeOverride>[1],
-    ) => {
-      await repo.saveOverride(makeOverride(occurrence, patch));
+  /** Müdahaleyi değiştirir ve önceki hâlini geri alma listesine koyar. */
+  const changeOverride = useCallback(
+    async (occurrence: Occurrence, action: string, change: () => Promise<void>) => {
+      const { paymentId, originalDate, payment } = occurrence;
+      const before = structuredClone(await findOverride(repo, paymentId, originalDate));
+      await change();
+      const after = (await findOverride(repo, paymentId, originalDate))?.updatedAt;
+      const label = `"${payment.title}" ${action}`;
+      const entry: UndoEntry = { kind: 'override', label, paymentId, originalDate, before, after };
+      setUndoStack((stack) => pushUndo(stack, entry));
       await reload();
     },
     [repo, reload],
   );
 
+  /** İşlemi geri alır; kayıt bu arada başka yerden değiştiyse false döner. */
+  const undo = useCallback(
+    async (entry: UndoEntry) => {
+      const done = await applyUndo(repo, entry);
+      setUndoStack((stack) => stack.filter((e) => e !== entry));
+      await reload();
+      return done;
+    },
+    [repo, reload],
+  );
+
+  const undoFor = useCallback(
+    (paymentId: string, originalDate?: ISODate) => lastUndoFor(undoStack, paymentId, originalDate),
+    [undoStack],
+  );
+
+  /** Bir örneği ödendi/ertelendi/atlandı olarak işaretler. */
+  const setOccurrenceStatus = useCallback(
+    (occurrence: Occurrence, patch: Parameters<typeof makeOverride>[1]) =>
+      changeOverride(occurrence, patch.status === 'deferred' ? 'ertelendi' : 'ödendi yapıldı', () =>
+        repo.saveOverride(makeOverride(occurrence, patch)),
+      ),
+    [repo, changeOverride],
+  );
+
   /** Müdahaleyi tamamen kaldırır — kalem "bekliyor" haline döner. */
   const clearOccurrenceStatus = useCallback(
     async (occurrence: Occurrence) => {
-      if (occurrence.override) await repo.deleteOverride(occurrence.override.id);
-      await reload();
+      const { override } = occurrence;
+      if (!override) return;
+      await changeOverride(occurrence, 'ödenmedi yapıldı', () => repo.deleteOverride(override.id));
     },
-    [repo, reload],
+    [repo, changeOverride],
   );
 
   const saveContact = useCallback(
@@ -355,6 +422,10 @@ export function useStore() {
     reminders,
     reload,
     addPayment,
+    /** En son işlem; satırı kalkan kayıtlar için şeritte gösterilir. */
+    lastUndo: undoStack.at(-1),
+    undoFor,
+    undo,
     updatePayment,
     trashPayment,
     restorePayment,

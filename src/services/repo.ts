@@ -27,6 +27,19 @@ export interface BackupData {
   vault?: VaultData;
 }
 
+/**
+ * Yedekteki ayarlar yüklenirken bu cihaza özel olanlar yerinde kalır: PIN
+ * yedekle silinmesin, başkasının PIN'i de bu cihazı kilitlemesin.
+ */
+export function keepDeviceSettings(incoming: Settings, current: Settings): Settings {
+  return {
+    ...incoming,
+    pinHash: current.pinHash,
+    planPopupEnabled: current.planPopupEnabled,
+    planPopupAt: current.planPopupAt,
+  };
+}
+
 export interface Repository {
   /** Depoyu hazırlar (şema/dosya oluşturma). */
   init(): Promise<void>;

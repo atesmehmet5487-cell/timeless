@@ -18,6 +18,7 @@ import {
 } from '../domain/stats';
 import type { Store } from '../store';
 import { sendDocument } from '../services/share';
+import { CategorySheet } from './CategorySheet';
 import { Button, EmptyState } from './components';
 
 const PERIODS: PeriodKind[] = ['day', 'week', 'month', 'year'];
@@ -32,6 +33,7 @@ export function ReportScreen({
   const [kind, setKind] = useState<PeriodKind>('month');
   const [anchor, setAnchor] = useState(store.today);
   const [busy, setBusy] = useState(false);
+  const [opened, setOpened] = useState<CategoryStat | null>(null);
 
   const stats = summarizePeriod(store.payments, store.overrides, kind, anchor, {
     today: store.today,
@@ -129,7 +131,12 @@ export function ReportScreen({
           <h3 className="mb-3 text-sm font-semibold">Kategoriye göre</h3>
           <div className="space-y-3">
             {stats.byCategory.map((item) => (
-              <CategoryBar key={item.id} item={item} currency={currency} />
+              <CategoryBar
+                key={item.id}
+                item={item}
+                currency={currency}
+                onOpen={() => setOpened(item)}
+              />
             ))}
           </div>
         </section>
@@ -164,6 +171,15 @@ export function ReportScreen({
           📊 Excel
         </Button>
       </div>
+
+      {opened && (
+        <CategorySheet
+          store={store}
+          category={opened}
+          initial={{ from: stats.from, to: stats.to }}
+          onClose={() => setOpened(null)}
+        />
+      )}
     </div>
   );
 }
@@ -191,10 +207,22 @@ function Stat({
   );
 }
 
-function CategoryBar({ item, currency }: { item: CategoryStat; currency: 'TRY' | 'USD' | 'EUR' }) {
+function CategoryBar({
+  item,
+  currency,
+  onOpen,
+}: {
+  item: CategoryStat;
+  currency: 'TRY' | 'USD' | 'EUR';
+  onOpen: () => void;
+}) {
   const percent = Math.round(item.share * 100);
   return (
-    <div title={`${item.label}: ${formatMoneyShort(item.total, currency)} (%${percent})`}>
+    <button
+      onClick={onOpen}
+      title={`${item.label}: ${formatMoneyShort(item.total, currency)} (%${percent}) — ödemeleri göster`}
+      className="-mx-2 block w-[calc(100%+1rem)] rounded-xl px-2 py-1.5 text-left transition hover:bg-surface-2"
+    >
       <div className="flex items-baseline justify-between gap-3">
         <span className="truncate text-sm">{item.label}</span>
         <span className="tnum shrink-0 text-sm font-semibold">
@@ -212,8 +240,8 @@ function CategoryBar({ item, currency }: { item: CategoryStat; currency: 'TRY' |
 
       <p className="mt-1 text-[11px] text-muted">
         %{percent} · {item.count} ödeme
-        {item.paid > 0 && ` · ${formatMoneyShort(item.paid, currency)} ödendi`}
+        {item.paid > 0 && ` · ${formatMoneyShort(item.paid, currency)} ödendi`} · listeyi gör ›
       </p>
-    </div>
+    </button>
   );
 }

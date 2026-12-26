@@ -3,17 +3,15 @@
  *
  * Android: dosya Belgeler klasörüne yazılır ve sistem paylaş menüsüyle
  *   WhatsApp'a dosya olarak gider.
- * Masaüstü/tarayıcı: dosya indirilir; WhatsApp Web/uygulaması hazır metinle
- *   açılır. Dürüst sınır: masaüstünde WhatsApp'a dosyayı uygulama iliştiremez,
- *   kullanıcı indirilen dosyayı sohbete sürükler. Android'de böyle bir kısıt yok.
+ * Windows: dosya kopyalanır, WhatsApp açılır, kullanıcı yapıştırır. Yazı eklenmez.
+ * Tarayıcı: dosya indirilir, WhatsApp açılır; kullanıcı dosyayı sohbete sürükler.
  */
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { whatsappUrl } from '../domain/phone';
+import { normalizePhone, whatsappUrl } from '../domain/phone';
 import type { DocTable } from '../domain/doc';
-import type { DayPlan } from '../domain/schedule';
-import { shareText } from '../domain/summary';
-import type { Contact, ISODate } from '../domain/types';
+import type { Contact } from '../domain/types';
+import { shareBridge } from './desktop';
 import { platformKind } from './platform';
 
 export interface ShareResult {
@@ -74,19 +72,15 @@ function downloadBlob(blob: Blob, fileName: string): void {
 const KIND_LABELS: Record<DocumentKind, string> = { pdf: 'PDF', excel: 'Excel' };
 
 /**
- * Belgeyi PDF veya Excel olarak paylaşır.
- * Android'de tek dokunuşta WhatsApp'a dosya gider; masaüstünde dosya indirilir
- * ve WhatsApp hazır metinle açılır.
+ * Belgeyi WhatsApp'a yalnızca dosya olarak gönderir, yazı eklemez.
+ * Kişi verilmezse kime gideceği WhatsApp'ın kendi listesinden seçilir.
  */
 export async function shareDocument(
   kind: DocumentKind,
   doc: DocTable,
-  plan: DayPlan,
-  todayISO: ISODate,
   contact?: Contact,
 ): Promise<ShareResult> {
   const generated = await makeDocument(kind, doc);
-  const text = shareText(plan, todayISO);
   const label = KIND_LABELS[kind];
 
   if (platformKind() === 'android') {
@@ -98,15 +92,30 @@ export async function shareDocument(
     });
     await Share.share({
       title: 'Ödeme Planı',
-      text,
       url: written.uri,
       dialogTitle: 'Ödeme planını gönder',
     });
     return { message: 'Paylaşım penceresi açıldı', path: written.uri };
   }
 
+  const bridge = shareBridge();
+  if (bridge) {
+    try {
+      const data = new Uint8Array(await (await generated.blob()).arrayBuffer());
+      const phone = contact ? normalizePhone(contact.phone) : null;
+      await bridge.whatsapp(generated.fileName, data, phone);
+      return {
+        message: contact
+          ? `${label} kopyalandı — ${contact.name} sohbetinde Ctrl+V yap, gönder`
+          : `${label} kopyalandı — WhatsApp'ta kişiyi seç, Ctrl+V yap, gönder`,
+      };
+    } catch {
+      /* kopyalanamadıysa eski yol: indir ve sürükle */
+    }
+  }
+
   downloadBlob(await generated.blob(), generated.fileName);
-  openExternal(whatsappUrl(text, contact));
+  openExternal(whatsappUrl(contact));
   return {
     message: contact
       ? `${label} indirildi, ${contact.name} ile WhatsApp açıldı — dosyayı sohbete sürükle`

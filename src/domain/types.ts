@@ -97,10 +97,10 @@ export interface Occurrence {
   payment: Payment;
   /** Serinin ürettiği özgün tarih (override anahtarı). */
   originalDate: ISODate;
-  /** Ekranda göründüğü tarih — erteleme varsa taşınan gün. */
+  /** Ekranda göründüğü tarih — ödendiyse ödendiği, ertelendiyse taşındığı gün. */
   date: ISODate;
   status: OccurrenceStatus;
-  /** Bu örnek başka bir günden ertelenerek buraya geldiyse true. */
+  /** Başka bir günden ertelenerek ya da ödenerek buraya geldiyse asıl günü. */
   movedFrom?: ISODate;
   /** Ödenmemiş ve tarihi geçmiş. */
   overdue: boolean;
@@ -142,6 +142,9 @@ export interface Settings {
   defaultMonthEndPolicy: MonthEndPolicy;
   ttsEnabled: boolean;
   pinHash?: string;
+  /** Windows: günün planı bu saatte ekrana gelir (cihaza özel). */
+  planPopupEnabled: boolean;
+  planPopupAt: HHMM;
   lastBackupAt?: string;
   theme: ThemeMode;
   accent: AccentName;
@@ -167,6 +170,8 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultWeekendPolicy: 'none',
   defaultMonthEndPolicy: 'clampToLastDay',
   ttsEnabled: true,
+  planPopupEnabled: false,
+  planPopupAt: '09:00',
   theme: 'system',
   accent: 'mavi',
   documentOwner: '',

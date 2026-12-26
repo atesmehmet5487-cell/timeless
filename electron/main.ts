@@ -14,8 +14,13 @@ import {
   shell,
   Tray,
 } from 'electron';
-import { appendFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
+import { License, machineCode } from './license';
+import { copyDocument, whatsappTarget } from './share';
+import { isHiddenStart, loginItem, PlanClock } from './startup';
 import { read, update, write, type Database } from './store';
 
 /**
@@ -44,11 +49,16 @@ interface Reminder {
 }
 
 const isDev = !app.isPackaged;
+/** Bilgisayar açılışında: pencere açılmaz, yalnızca saat yanındaki simge gelir. */
+const startHidden = isHiddenStart(process.argv);
 const DEV_URL = process.env.VITE_DEV_SERVER_URL ?? 'http://localhost:5173';
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+/** Ekran veriyi okudu mu? Günün planı ondan önce istenmez. */
+let rendererReady = false;
+let planClock: PlanClock | null = null;
 
 /** Bekleyen hatırlatmalar ve daha önce gösterilenler. */
 let reminders: Reminder[] = [];
@@ -84,6 +94,31 @@ function tick(): void {
     if (now - at < 6 * 60 * 60 * 1000) showNotification(reminder.title, reminder.body);
   }
   updateTray();
+  if (rendererReady && getPlanClock().due(read().settings, new Date())) {
+    win?.webContents.send('desktop:plan', true);
+  }
+}
+
+/** Planın en son gösterildiği gün diskte durur: yeniden başlatınca tekrar çıkmasın. */
+function getPlanClock(): PlanClock {
+  if (!planClock) {
+    const file = join(app.getPath('userData'), 'plan.json');
+    let last: string | null = null;
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8')) as { day?: unknown };
+      if (typeof saved.day === 'string') last = saved.day;
+    } catch {
+      /* ilk kez */
+    }
+    planClock = new PlanClock(last, (day) => {
+      try {
+        writeFileSync(file, JSON.stringify({ day }), 'utf8');
+      } catch (error) {
+        log(`plan günü yazılamadı: ${String(error)}`);
+      }
+    });
+  }
+  return planClock;
 }
 
 function todayISO(): string {
@@ -113,21 +148,57 @@ function showWindow(): void {
   win.focus();
 }
 
+/**
+ * Pencereyi gizler. Önce ekrana haber verilir ki PIN kilidi pencere görünürken
+ * çizilsin; yoksa yeniden açılışta liste bir an görünürdü.
+ */
+function hideWindow(): void {
+  win?.webContents.send('desktop:hide');
+  setTimeout(() => win?.hide(), 80);
+}
+
+function getAutoStart(): boolean {
+  return app.getLoginItemSettings(loginItem(process.env, process.execPath)).openAtLogin;
+}
+
+function setAutoStart(enabled: boolean): boolean {
+  // Geliştirme sürümü kendini Windows başlangıcına yazmasın
+  if (!isDev) {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      ...loginItem(process.env, process.execPath),
+    });
+  }
+  buildTrayMenu();
+  return getAutoStart();
+}
+
 function createTray(): void {
-  // Simge dosyası paketlemede eklenecek; yoksa boş simgeyle devam
+  // electron/assets.mjs üretir; yoksa boş simgeyle devam
   const icon = nativeImage.createFromPath(join(__dirname, 'tray.png'));
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
-  tray.setContextMenu(
+  buildTrayMenu();
+  tray.on('click', showWindow);
+  updateTray();
+}
+
+function buildTrayMenu(): void {
+  tray?.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Timeless’ı aç', click: showWindow },
+      {
+        label: 'Bugünün ödeme planı',
+        click: () => {
+          showWindow();
+          win?.webContents.send('desktop:plan', false);
+        },
+      },
       { type: 'separator' },
       {
         label: 'Windows ile birlikte başlat',
         type: 'checkbox',
-        checked: app.getLoginItemSettings().openAtLogin,
-        // --hidden: açılışta pencere değil, doğrudan tepside başlasın
-        click: (item) =>
-          app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--hidden'] }),
+        checked: getAutoStart(),
+        click: (item) => setAutoStart(item.checked),
       },
       { type: 'separator' },
       {
@@ -139,8 +210,6 @@ function createTray(): void {
       },
     ]),
   );
-  tray.on('click', showWindow);
-  updateTray();
 }
 
 function createWindow(): void {
@@ -154,6 +223,7 @@ function createWindow(): void {
     // Windows'un beyaz başlık çubuğu yerine uygulamanın kendi çubuğu
     frame: false,
     title: 'Timeless — Ödeme Asistanı',
+    show: false,
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -171,8 +241,8 @@ function createWindow(): void {
     log(`RENDERER ÇÖKTÜ: ${details.reason}`);
   });
   win.once('ready-to-show', () => {
-    log('pencere gösterilmeye hazır');
-    win?.show();
+    log(`pencere hazır${startHidden ? ' — arka planda' : ''}`);
+    if (!startHidden) win?.show();
   });
 
   if (isDev) void win.loadURL(DEV_URL).catch((error) => log(`loadURL hatası: ${String(error)}`));
@@ -182,13 +252,44 @@ function createWindow(): void {
   win.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
-    win?.hide();
+    hideWindow();
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: 'deny' };
   });
+}
+
+/* ---------------------------- Lisans ---------------------------- */
+
+/** Windows'un kurulumda verdiği değişmez kimlik; okunamazsa bilgisayar adı. */
+function machineSeed(): string {
+  try {
+    const out = execFileSync(
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'),
+      ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'],
+      { encoding: 'utf8', windowsHide: true, timeout: 5000 },
+    );
+    const guid = /REG_SZ\s+(\S+)/.exec(out)?.[1];
+    if (guid) return guid;
+  } catch (error) {
+    log(`bilgisayar kimliği okunamadı: ${String(error)}`);
+  }
+  return hostname();
+}
+
+let license: License | null = null;
+
+function getLicense(): License {
+  license ??= new License({
+    machine: machineCode(machineSeed()),
+    files: [
+      join(app.getPath('userData'), 'lisans.json'),
+      join(process.env.LOCALAPPDATA ?? homedir(), 'TimelessLisans', 'durum.json'),
+    ],
+  });
+  return license;
 }
 
 /* ----------------------------- IPC ----------------------------- */
@@ -223,6 +324,9 @@ function registerIpc(): void {
     showNotification(title, body);
     return true;
   });
+  ipcMain.handle('license:status', () => getLicense().status());
+  ipcMain.handle('license:activate', (_event, key: unknown) => getLicense().activate(String(key)));
+
   // Kendi başlık çubuğumuzun düğmeleri
   ipcMain.handle('win:minimize', () => {
     win?.minimize();
@@ -236,10 +340,43 @@ function registerIpc(): void {
   });
   ipcMain.handle('win:close', () => {
     // Kapatmak uygulamayı sonlandırmaz; tepside çalışmaya devam eder
-    win?.hide();
+    hideWindow();
     return true;
   });
   ipcMain.handle('win:isMaximized', () => win?.isMaximized() ?? false);
+
+  ipcMain.handle('desktop:ready', () => {
+    rendererReady = true;
+    tick();
+    return true;
+  });
+  ipcMain.handle('desktop:show', () => {
+    // Windows arka plandaki programın öne geçmesini engelleyebiliyor
+    win?.setAlwaysOnTop(true);
+    showWindow();
+    win?.setAlwaysOnTop(false);
+    return true;
+  });
+  ipcMain.handle('desktop:getAutoStart', () => getAutoStart());
+  ipcMain.handle('desktop:setAutoStart', (_event, enabled: unknown) =>
+    setAutoStart(enabled === true),
+  );
+
+  ipcMain.handle(
+    'share:whatsapp',
+    async (_event, name: unknown, data: unknown, phone: unknown) => {
+      if (!(data instanceof Uint8Array)) throw new Error('belge okunamadı');
+      try {
+        await copyDocument(join(app.getPath('temp'), 'timeless-gonder'), String(name), data);
+      } catch (error) {
+        log(`belge kopyalanamadı: ${String(error)}`);
+        throw error;
+      }
+      const installed = app.getApplicationNameForProtocol('whatsapp://') !== '';
+      await shell.openExternal(whatsappTarget(phone ? String(phone) : null, installed));
+      return true;
+    },
+  );
 
   ipcMain.handle('app:openPath', (_event, path: string) => shell.openPath(path));
   ipcMain.handle('app:showItemInFolder', (_event, path: string) => {

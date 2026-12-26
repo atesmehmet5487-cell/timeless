@@ -24,20 +24,24 @@ import {
   PERMISSION_LABELS,
   type PermissionState,
 } from '../services/notify';
+import type { LicenseHandle } from '../services/license';
+import { desktop } from '../services/desktop';
 import { platformKind } from '../services/platform';
 import type { Store } from '../store';
 import { hashPin, isValidPinShape, PIN_DIGITS } from '../services/lock';
 import { BackupSection } from './BackupSection';
 import { CleanupSection } from './CleanupSection';
-import { Button, Field, inputClass } from './components';
-import { Checkbox } from './OccurrenceRow';
+import { LicenseSection } from './LicenseScreen';
+import { Checkbox, Button, Field, inputClass } from './components';
 
 export function SettingsScreen({
   store,
+  license,
   onToast,
   onOpenAuth,
 }: {
   store: Store;
+  license: LicenseHandle;
   onToast: (m: string) => void;
   onOpenAuth: () => void;
 }) {
@@ -252,6 +256,8 @@ export function SettingsScreen({
         </div>
       </section>
 
+      <StartupSection store={store} onToast={onToast} />
+
       {/* Varsayılanlar */}
       <section className="rounded-2xl border border-line bg-surface p-4">
         <h3 className="mb-3 font-semibold">Yeni kayıt varsayılanları</h3>
@@ -390,7 +396,7 @@ export function SettingsScreen({
               inputMode="numeric"
               maxLength={PIN_DIGITS}
               placeholder="••••"
-              onChange={(e) => setPin(e.target.value.replace(/D/g, '').slice(0, PIN_DIGITS))}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, PIN_DIGITS))}
             />
             <Button
               variant="primary"
@@ -421,6 +427,8 @@ export function SettingsScreen({
         />
       </section>
 
+      <LicenseSection license={license} />
+
       {/* Hakkında — hangi sürümün yüklü olduğu buradan görünür */}
       <section className="rounded-2xl border border-line bg-surface p-4 text-center">
         <p className="font-semibold">Timeless Ödeme Asistanı</p>
@@ -428,6 +436,52 @@ export function SettingsScreen({
         <p className="mt-2 text-xs text-muted">By Ateş tarafından hazırlanmıştır</p>
       </section>
     </div>
+  );
+}
+
+/** Windows: kendiliğinden başlama ve günün planının ekrana gelmesi. */
+function StartupSection({ store, onToast }: { store: Store; onToast: (m: string) => void }) {
+  const [autoStart, setAutoStart] = useState(false);
+
+  useEffect(() => {
+    void desktop()?.getAutoStart().then(setAutoStart);
+  }, []);
+
+  const shell = desktop();
+  if (!shell) return null;
+  const patch = (changes: Partial<Store['settings']>) =>
+    store.saveSettings({ ...store.settings, ...changes });
+
+  return (
+    <section className="rounded-2xl border border-line bg-surface p-4">
+      <h3 className="mb-3 font-semibold">Otomatik açılma</h3>
+      <div className="space-y-3">
+        <ToggleRow
+          label="Bilgisayar açılınca başlat"
+          hint="Program arkada başlar, simgesi saatin yanında durur."
+          checked={autoStart}
+          onChange={async (enabled) => {
+            const now = await shell.setAutoStart(enabled);
+            setAutoStart(now);
+            if (now !== enabled) onToast('Windows bu ayarı değiştirmeye izin vermedi');
+          }}
+        />
+        <ToggleRow
+          label="Günün planını ekrana getir"
+          hint="Ödeme olan günlerde, belirlediğin saatte bugünün ödeme planı açılır. Bilgisayar o saatte kapalıysa program açılınca gelir."
+          checked={store.settings.planPopupEnabled}
+          onChange={(v) => patch({ planPopupEnabled: v })}
+        >
+          <input
+            type="time"
+            aria-label="Plan saati"
+            className={`${inputClass} max-w-32`}
+            value={store.settings.planPopupAt}
+            onChange={(e) => e.target.value && patch({ planPopupAt: e.target.value })}
+          />
+        </ToggleRow>
+      </div>
+    </section>
   );
 }
 

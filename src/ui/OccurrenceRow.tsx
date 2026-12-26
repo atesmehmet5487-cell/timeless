@@ -1,8 +1,7 @@
 /**
  * Bir ödeme satırı.
  *
- * Ödendi bilgisi tik kutucuğuyla verilir: işaretli = ödendi, boş = ödenmedi.
- * Ayrı bir "ödemedim" işareti yok — kutucuğun boş olması zaten bunu söylüyor.
+ * Bütün işlemler altındaki düğmelerdedir: Ertele, Düzenle, Geri al, Ödendi.
  */
 import * as D from '../domain/date';
 import { formatMoneyShort } from '../domain/money';
@@ -21,19 +20,21 @@ const STATUS_STYLE: Record<Occurrence['status'], string> = {
 export function OccurrenceRow({
   occurrence,
   categories,
-  onTogglePaid,
+  onPaid,
   onDefer,
   onEdit,
+  onUndo,
   onCopyIban,
 }: {
   occurrence: Occurrence;
   categories: CategorySettings;
   /** IBAN'ı panoya kopyalar. */
   onCopyIban?: (iban: string) => void;
-  /** Tik kutucuğu: ödendi ↔ ödenmedi. */
-  onTogglePaid: (paid: boolean) => void;
+  onPaid: () => void;
   onDefer: () => void;
   onEdit: () => void;
+  /** Bu satırda geri alınacak bir işlem varsa verilir; yoksa düğme soluk durur. */
+  onUndo?: () => void;
 }) {
   const { payment, status, overdue, movedFrom, date } = occurrence;
   const paid = status === 'paid';
@@ -45,16 +46,19 @@ export function OccurrenceRow({
       }`}
     >
       <div className="flex items-start gap-3">
-        <Checkbox
-          checked={paid}
-          label={`${payment.title} ödendi olarak işaretle`}
-          onChange={onTogglePaid}
-        />
-
         <div className="min-w-0 flex-1">
-          <p className={`truncate font-medium ${paid ? 'text-muted line-through' : ''}`}>
-            {payment.no !== undefined && <span className="tnum text-muted">{payment.no}. </span>}
-            {payment.title}
+          <p
+            className={`flex gap-1.5 font-medium ${
+              paid ? 'text-muted line-through' : overdue ? 'text-danger' : ''
+            }`}
+          >
+            <span className="truncate">
+              {payment.no !== undefined && (
+                <span className={`tnum ${overdue ? '' : 'text-muted'}`}>{payment.no}. </span>
+              )}
+              {payment.title}
+            </span>
+            {overdue && <span className="shrink-0">(gecikmeli)</span>}
           </p>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
             <span>{categoryLabel(payment.category, categories)}</span>
@@ -66,7 +70,9 @@ export function OccurrenceRow({
             </span>
             {movedFrom && (
               <span className="rounded-md bg-warn/15 px-1.5 py-0.5 text-warn">
-                {D.formatShortTR(movedFrom)} tarihinden ertelendi
+                {paid
+                  ? `asıl günü ${D.formatShortTR(movedFrom)}`
+                  : `${D.formatShortTR(movedFrom)} tarihinden ertelendi`}
               </span>
             )}
             {overdue && (
@@ -78,7 +84,11 @@ export function OccurrenceRow({
         </div>
 
         {typeof payment.amount === 'number' && (
-          <p className={`shrink-0 font-semibold ${paid ? 'text-muted line-through' : ''}`}>
+          <p
+            className={`shrink-0 font-semibold ${
+              paid ? 'text-muted line-through' : overdue ? 'text-danger' : ''
+            }`}
+          >
             {formatMoneyShort(payment.amount, payment.currency)}
           </p>
         )}
@@ -88,13 +98,13 @@ export function OccurrenceRow({
         <button
           onClick={() => onCopyIban?.(payment.iban!)}
           title="IBAN'ı kopyala"
-          className="tnum mt-2 ml-9 block max-w-full truncate rounded-lg bg-surface-2 px-2 py-1 text-left text-[11px] text-ink-soft transition hover:text-accent"
+          className="tnum mt-2 block max-w-full truncate rounded-lg bg-surface-2 px-2 py-1 text-left text-[11px] text-ink-soft transition hover:text-accent"
         >
           🏦 {formatIban(payment.iban)}
         </button>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-2 pl-9">
+      <div className="mt-3 flex flex-wrap gap-2">
         {!paid && (
           <Button size="sm" onClick={onDefer}>
             ↪ Ertele
@@ -103,34 +113,15 @@ export function OccurrenceRow({
         <Button size="sm" onClick={onEdit}>
           ✎ Düzenle
         </Button>
+        <Button size="sm" disabled={!onUndo} onClick={() => onUndo?.()}>
+          ↩ Geri al
+        </Button>
+        {!paid && (
+          <Button size="sm" variant="primary" onClick={onPaid}>
+            ✓ Ödendi
+          </Button>
+        )}
       </div>
     </div>
-  );
-}
-
-/** Dokunması kolay, erişilebilir tik kutucuğu. */
-export function Checkbox({
-  checked,
-  label,
-  onChange,
-}: {
-  checked: boolean;
-  label: string;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      role="checkbox"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 text-sm font-bold transition ${
-        checked
-          ? 'border-ok bg-ok text-white'
-          : 'border-line bg-surface-2 text-transparent hover:border-ok/60'
-      }`}
-    >
-      ✓
-    </button>
   );
 }

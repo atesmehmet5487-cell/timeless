@@ -5,11 +5,12 @@
  * olduğunu bilmez. Veri kümesi küçük (ayda birkaç düzine kayıt), bu yüzden
  * her işlemde dosyanın tamamı okunup yazılır — indeks/karmaşık sorgu yok.
  */
+import { isOldPaid } from '../domain/schedule';
 import * as D from '../domain/date';
 import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
-import { TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import { keepDeviceSettings, TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
 import { VaultExistsError, type VaultData, type VaultStore } from './vault';
 
 interface RawDatabase {
@@ -175,7 +176,7 @@ export class ElectronRepository implements Repository {
     await this.save((data) => {
       const before = data.overrides.length;
       data.overrides = data.overrides.filter(
-        (o) => !(o.status === 'paid' && (o.deferredTo ?? o.originalDate) < date),
+        (o) => !isOldPaid(o, date),
       );
       removed = before - data.overrides.length;
     });
@@ -235,7 +236,10 @@ export class ElectronRepository implements Repository {
         data.overrides = mergeById(data.overrides, incoming.overrides);
         data.contacts = mergeById(data.contacts, incoming.contacts);
       }
-      data.settings = incoming.settings;
+      data.settings = keepDeviceSettings(incoming.settings, {
+        ...DEFAULT_SETTINGS,
+        ...data.settings,
+      });
     });
   }
 }

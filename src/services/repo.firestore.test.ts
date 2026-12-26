@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeOverride } from '../domain/schedule';
 import type { Occurrence, Payment } from '../domain/types';
+import { applyUndo, findOverride, paymentStamp } from '../domain/undo';
 
 type Data = Record<string, unknown>;
 const DELETE = Symbol('deleteField');
@@ -252,6 +253,29 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
 
     await computer.vault.clear();
     expect(await phone.vault.read()).toEqual({ meta: null, entries: [] });
+  });
+
+  it('geri al: bulutta ödendi, erteleme ve silme eski hâline döner', async () => {
+    const p = payment();
+    await phone.savePayment(p);
+    const find = () => findOverride(phone, 'p1', '2026-09-15');
+    const base = { kind: 'override' as const, label: '', paymentId: 'p1', originalDate: '2026-09-15' };
+
+    await phone.saveOverride(makeOverride(await occurrenceOn(phone, p), { status: 'paid' }));
+    const paid = await find();
+    expect(await applyUndo(phone, { ...base, before: undefined, after: paid!.updatedAt })).toBe(true);
+    expect(await computer.listOverrides()).toEqual([]);
+
+    await phone.saveOverride(paid!);
+    await phone.deleteOverride(paid!.id);
+    expect(await applyUndo(phone, { ...base, before: paid, after: undefined })).toBe(true);
+    expect((await computer.listOverrides())[0].status).toBe('paid');
+
+    await phone.trashPayment('p1');
+    const after = paymentStamp((await phone.getPayment('p1'))!);
+    const entry = { kind: 'payment' as const, label: '', paymentId: 'p1', before: p, after, gone: true };
+    expect(await applyUndo(phone, entry)).toBe(true);
+    expect(await computer.listPayments()).toEqual([p]);
   });
 
   describe('yedek geri yükleme', () => {

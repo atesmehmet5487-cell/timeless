@@ -3,6 +3,9 @@
  *
  * Buradaki tek kritik kural: bir örneğin ertelenmesi seriyi bozmaz.
  * Erteleme, `Override.originalDate` anahtarıyla sadece o güne yazılır.
+ *
+ * Ödenen kayıt ödendiği günde durur: 10 gün geciken ödeme bugün ödenirse
+ * bugünün kaydıdır.
  */
 import * as D from './date';
 import { paymentDates } from './recurrence';
@@ -26,6 +29,20 @@ export function activePayments(payments: Payment[]): Payment[] {
   return payments.filter((p) => !p.deletedAt && !p.archivedAt);
 }
 
+/** Müdahale edilen örneğin göründüğü gün. */
+function shownOn(o: Override): ISODate {
+  if (o.status === 'paid' && o.paidAt) return D.today(new Date(o.paidAt));
+  // Ödeme günü bilinmeyen eski kayıt ertelendiği günde kalır
+  return (o.status === 'deferred' || o.status === 'paid') && o.deferredTo
+    ? o.deferredTo
+    : o.originalDate;
+}
+
+/** Geçmiş temizliği: hem vadesi hem ödendiği gün kesim tarihinden eski mi? */
+export function isOldPaid(o: Override, cutoff: ISODate): boolean {
+  return o.status === 'paid' && (o.deferredTo ?? o.originalDate) < cutoff && shownOn(o) < cutoff;
+}
+
 function toOccurrence(
   payment: Payment,
   originalDate: ISODate,
@@ -33,7 +50,7 @@ function toOccurrence(
   todayISO: ISODate,
 ): Occurrence {
   const status = override?.status ?? 'pending';
-  const date = status === 'deferred' && override?.deferredTo ? override.deferredTo : originalDate;
+  const date = override ? shownOn(override) : originalDate;
   return {
     paymentId: payment.id,
     payment,
@@ -48,8 +65,8 @@ function toOccurrence(
 
 /**
  * [from, to] aralığında görünen tüm ödeme satırları.
- * Başka bir günden bu aralığa ertelenmiş kayıtlar da dahil edilir;
- * aralıktan dışarı ertelenmiş olanlar çıkarılır.
+ * Başka bir günden bu aralığa taşınmış (ertelenmiş ya da burada ödenmiş)
+ * kayıtlar da dahil edilir; aralıktan dışarı taşınanlar çıkarılır.
  */
 export function buildOccurrences(
   payments: Payment[],
@@ -68,21 +85,26 @@ export function buildOccurrences(
     for (const originalDate of paymentDates(payment, from, to)) {
       const override = index.get(overrideKey(payment.id, originalDate));
       const occ = toOccurrence(payment, originalDate, override, todayISO);
-      // Aralığın dışına ertelenmişse burada gösterme — taşındığı günde görünecek.
+      // Aralığın dışına taşındıysa burada gösterme — taşındığı günde görünecek.
       if (occ.date < from || occ.date > to) continue;
       seen.add(overrideKey(payment.id, originalDate));
       out.push(occ);
     }
   }
 
-  // Aralığın dışından buraya ertelenmiş kayıtlar
+  // Aralığın dışından buraya ertelenmiş ya da burada ödenmiş kayıtlar
   for (const o of overrides) {
-    if (o.status !== 'deferred' || !o.deferredTo) continue;
-    if (o.deferredTo < from || o.deferredTo > to) continue;
+    if (o.status !== 'deferred' && o.status !== 'paid') continue;
+    const day = shownOn(o);
+    if (day === o.originalDate || day < from || day > to) continue;
     const key = overrideKey(o.paymentId, o.originalDate);
     if (seen.has(key)) continue;
     const payment = byId.get(o.paymentId);
     if (!payment) continue;
+    // Tarihi sonradan değiştirilen serinin eski ödendi işareti geri gelmesin
+    if (o.status === 'paid' && paymentDates(payment, o.originalDate, o.originalDate).length === 0) {
+      continue;
+    }
     seen.add(key);
     out.push(toOccurrence(payment, o.originalDate, o, todayISO));
   }

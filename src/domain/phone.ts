@@ -20,10 +20,7 @@ export function formatPhoneTR(raw: string): string {
   return `0${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 8)} ${digits.slice(8)}`;
 }
 
-/** wa.me bağlantısı — kişi verilmezse WhatsApp sohbet seçiciyi açar. */
-export function whatsappUrl(text: string, contact?: Contact): string {
-  const encoded = encodeURIComponent(text);
-  return contact
-    ? `https://wa.me/${normalizePhone(contact.phone)}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`;
+/** WhatsApp sohbeti — kişi verilmezse sohbet listesi. Hazır yazı eklenmez. */
+export function whatsappUrl(contact?: Contact): string {
+  return contact ? `https://wa.me/${normalizePhone(contact.phone)}` : 'https://web.whatsapp.com/';
 }

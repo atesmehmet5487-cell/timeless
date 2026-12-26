@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import * as D from '../domain/date';
 import { createPayment, findDuplicate, type NewPaymentInput } from '../domain/payment';
 import { speakableSummary } from '../domain/summary';
 import type { ISODate, Occurrence, Payment } from '../domain/types';
 import { listenBackButton, useBack } from '../services/back';
+import type { UndoEntry } from '../domain/undo';
+import { desktop } from '../services/desktop';
+import { useLicense } from '../services/license';
 import { registerNotificationActions } from '../services/notify';
 import { speak, stopSpeaking, warmUpVoices } from '../services/tts';
 import { useStore } from '../store';
 import { Button } from './components';
 import { AuthSheet } from './AuthSheet';
 import { DeferSheet } from './DeferSheet';
+import { LicenseNotice, LicenseScreen } from './LicenseScreen';
 import { LockScreen } from './LockScreen';
+import { OccurrenceRow } from './OccurrenceRow';
 import { PaymentsScreen } from './PaymentsScreen';
+import { PlanSheet } from './PlanSheet';
 import { ReportScreen } from './ReportScreen';
 import { ContactsSheet, ShareSheet } from './ShareSheet';
 import { SettingsScreen } from './SettingsScreen';
@@ -47,6 +54,7 @@ function IconButton({
 
 export function App() {
   const store = useStore();
+  const license = useLicense();
   const [tab, setTab] = useState<Tab>('today');
   const [date, setDate] = useState<ISODate>(D.today());
   /** Takvimde görünen ay — gün seçimi ayı da takip eder. */
@@ -69,7 +77,59 @@ export function App() {
   /** PIN kurulmuşsa uygulama kilitli başlar. */
   const [unlocked, setUnlocked] = useState(false);
 
+  /** Silinen kaydın geri alma şeridi kapatıldıysa o işlem. */
+  const [dismissedUndo, setDismissedUndo] = useState<UndoEntry | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  /** Plan saati geldi; ödeme olduğu görülünce pencere öne gelir. */
+  const [planDue, setPlanDue] = useState(false);
+
   useEffect(() => warmUpVoices(), []);
+
+  // Çarpı pencereyi yalnızca gizler; yeniden açılınca PIN sorulsun diye
+  // kilit, pencere daha görünürken çizilir (flushSync)
+  useEffect(
+    () =>
+      desktop()?.onHide(() =>
+        flushSync(() => {
+          setUnlocked(false);
+          setPlanOpen(false);
+        }),
+      ),
+    [],
+  );
+
+  const { reload, ready } = store;
+  useEffect(
+    () =>
+      desktop()?.onPlan((auto) => {
+        // Bilgisayar uykudan yeni dönmüş olabilir: gün ve kayıtlar tazelenir
+        void reload().finally(() => (auto ? setPlanDue(true) : setPlanOpen(true)));
+      }),
+    [reload],
+  );
+  useEffect(() => {
+    if (ready) void desktop()?.ready();
+  }, [ready]);
+
+  const todayPlan = store.planFor(store.today);
+  const hasPlan =
+    todayPlan.overdue.length > 0 ||
+    todayPlan.items.some((o) => o.status !== 'paid' && o.status !== 'skipped');
+  // Hesap açıksa bulut kayıtları beklenir; cihazdaki eski kopyaya bakılmaz
+  const settled = !store.session || store.mode === 'cloud';
+  const licenseOk = license.status?.state !== 'expired';
+  useEffect(() => {
+    if (!planDue) return;
+    const open = () => {
+      setPlanDue(false);
+      if (!hasPlan || !licenseOk) return;
+      setPlanOpen(true);
+      void desktop()?.show();
+    };
+    // Ödeme görünmüyorsa bulutun gelmesi için kısa süre beklenir
+    const timer = setTimeout(open, hasPlan && settled ? 0 : 15_000);
+    return () => clearTimeout(timer);
+  }, [planDue, hasPlan, settled, licenseOk]);
 
   // Geri tuşu: önce açık panel kapanır, sonra Bugün'e dönülür, oradan çıkılır
   useEffect(() => listenBackButton(), []);
@@ -138,6 +198,41 @@ export function App() {
     setSheet(null);
   };
 
+  const undo = async (entry: UndoEntry) => {
+    const done = await store.undo(entry);
+    show(
+      done
+        ? `Geri alındı: ${entry.label}`
+        : 'Geri alınamadı: kayıt bu arada başka bir yerden değiştirilmiş.',
+    );
+  };
+
+  const row = (o: Occurrence) => {
+    const entry = store.undoFor(o.paymentId, o.originalDate);
+    return (
+      <OccurrenceRow
+        key={`${o.paymentId}-${o.originalDate}`}
+        occurrence={o}
+        categories={store.settings}
+        onCopyIban={async (iban) => {
+          await navigator.clipboard?.writeText(iban).catch(() => undefined);
+          show('IBAN panoya kopyalandı');
+        }}
+        onPaid={() => void store.setOccurrenceStatus(o, { status: 'paid' })}
+        onDefer={() => setDeferring(o)}
+        onEdit={() => openEdit(o.payment)}
+        onUndo={
+          entry
+            ? () => void undo(entry)
+            : // Program yeniden açılınca işlem listesi boşalır; ödendi yine kaldırılabilsin
+              o.status === 'paid'
+              ? () => void store.clearOccurrenceStatus(o)
+              : undefined
+        }
+      />
+    );
+  };
+
   const readAloud = useCallback(
     (which = plan) => {
       if (!store.settings.ttsEnabled) {
@@ -150,7 +245,7 @@ export function App() {
     [plan, store.today, store.settings.ttsEnabled, show],
   );
 
-  if (!store.ready) {
+  if (!store.ready || license.loading) {
     return <div className="grid h-full place-items-center text-muted">Yükleniyor…</div>;
   }
 
@@ -162,6 +257,18 @@ export function App() {
       </div>
     );
   }
+
+  if (license.status?.state === 'expired') {
+    return (
+      <div className="flex h-full flex-col">
+        <TitleBar />
+        <LicenseScreen license={license} status={license.status} repo={store.repo} />
+      </div>
+    );
+  }
+
+  const { lastUndo } = store;
+  const removed = lastUndo?.kind === 'payment' && lastUndo.gone ? lastUndo : null;
 
   const quickActions = (
     <>
@@ -183,6 +290,7 @@ export function App() {
   return (
     <div className="flex h-full flex-col">
       <TitleBar />
+      <LicenseNotice status={license.status} onOpen={() => setTab('settings')} />
       {/*
         Telefonda tek sütun (APK görünümü korunur), masaüstünde geniş ekran
         iki sütuna açılır. Kırılma noktası 1024px.
@@ -232,22 +340,32 @@ export function App() {
             month={month}
             onChangeDate={selectDate}
             onChangeMonth={setMonth}
-            onEdit={(o) => openEdit(o.payment)}
-            onDefer={setDeferring}
             onAdd={openNew}
-            onCopyIban={async (iban) => {
-              await navigator.clipboard?.writeText(iban).catch(() => undefined);
-              show('IBAN panoya kopyalandı');
-            }}
+            row={row}
           />
         )}
-        {tab === 'payments' && <PaymentsScreen store={store} onEdit={openEdit} />}
+        {tab === 'payments' && (
+          <PaymentsScreen store={store} onEdit={openEdit} onUndo={undo} row={row} />
+        )}
         {tab === 'report' && <ReportScreen store={store} onResult={show} />}
         {tab === 'vault' && <VaultScreen store={store} onToast={show} />}
         {tab === 'settings' && (
-          <SettingsScreen store={store} onToast={show} onOpenAuth={() => setAuthOpen(true)} />
+          <SettingsScreen store={store} license={license} onToast={show} onOpenAuth={() => setAuthOpen(true)} />
         )}
       </main>
+
+      {/* Silinen kaydın satırı kalmadığı için geri alma burada durur */}
+      {removed && removed !== dismissedUndo && (
+        <div className="flex items-center gap-2 border-t border-line bg-warn-soft px-4 py-2 text-sm">
+          <span className="min-w-0 flex-1 truncate">Son işlem: {removed.label}</span>
+          <Button size="sm" variant="primary" onClick={() => undo(removed)}>
+            ↩ Geri al
+          </Button>
+          <Button size="sm" onClick={() => setDismissedUndo(removed)}>
+            Kapat
+          </Button>
+        </div>
+      )}
 
       {/* Geniş ekranda düğme tüm genişliği kaplamasın */}
       {tab !== 'vault' && (
@@ -259,6 +377,16 @@ export function App() {
             <div className="flex shrink-0 gap-1 min-[480px]:hidden">{quickActions}</div>
           </div>
         </div>
+      )}
+
+      {planOpen && (
+        <PlanSheet
+          store={store}
+          row={row}
+          onClose={() => setPlanOpen(false)}
+          onResult={(message) => show(message, 6000)}
+          onManageContacts={() => setContactsOpen(true)}
+        />
       )}
 
       {sheet && (

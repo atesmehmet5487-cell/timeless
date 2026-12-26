@@ -106,6 +106,53 @@ function amountOf(o: Occurrence): number {
   return typeof o.payment.amount === 'number' ? o.payment.amount : 0;
 }
 
+export interface CurrencyTotal {
+  currency: Currency;
+  total: number;
+  paid: number;
+  pending: number;
+}
+
+/** Listenin toplamı; para birimleri karıştırılmaz, atlananlar sayılmaz. */
+export function totalsByCurrency(list: Occurrence[]): CurrencyTotal[] {
+  const map = new Map<Currency, CurrencyTotal>();
+  for (const o of list) {
+    const value = amountOf(o);
+    if (o.status === 'skipped' || value === 0) continue;
+    const { currency } = o.payment;
+    const row = map.get(currency) ?? { currency, total: 0, paid: 0, pending: 0 };
+    row.total += value;
+    if (o.status === 'paid') row.paid += value;
+    else row.pending += value;
+    map.set(currency, row);
+  }
+  return [...map.values()];
+}
+
+/** Silinmiş kategorilerin kayıtları "Diğer" satırında toplanır. */
+function categoryIdOf(o: Occurrence, categories: CategorySettings): string {
+  return String(resolveCategory(o.payment.category, categories));
+}
+
+/** Giderde sayılan kalemler: seçili para birimi, atlanmamış. */
+function countedIn(list: Occurrence[], currency: Currency): Occurrence[] {
+  return list.filter((o) => o.payment.currency === currency && o.status !== 'skipped');
+}
+
+/** Bir kategorinin [from, to] aralığındaki ödemeleri — çubuktaki tutarla aynı kural. */
+export function categoryOccurrences(
+  payments: Payment[],
+  overrides: Override[],
+  categoryId: string,
+  from: ISODate,
+  to: ISODate,
+  opts: { today: ISODate; currency: Currency; categories: CategorySettings },
+): Occurrence[] {
+  return countedIn(buildOccurrences(payments, overrides, from, to, opts.today), opts.currency).filter(
+    (o) => categoryIdOf(o, opts.categories) === categoryId,
+  );
+}
+
 /** Dönemin gider özeti. */
 export function summarizePeriod(
   payments: Payment[],
@@ -120,7 +167,7 @@ export function summarizePeriod(
   const range = periodRange(kind, anchor);
 
   const all = buildOccurrences(payments, overrides, range.from, range.to, today);
-  const mine = all.filter((o) => o.payment.currency === currency && o.status !== 'skipped');
+  const mine = countedIn(all, currency);
 
   let total = 0;
   let paid = 0;
@@ -141,8 +188,7 @@ export function summarizePeriod(
       overdueCount++;
     }
 
-    // Silinmiş kategorilerin kayıtları "Diğer" satırında toplanır
-    const id = String(resolveCategory(o.payment.category, categories));
+    const id = categoryIdOf(o, categories);
     const bucket = buckets.get(id) ?? {
       id,
       label: categoryLabel(o.payment.category, categories),

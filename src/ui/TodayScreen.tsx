@@ -8,7 +8,6 @@ import type { Currency, ISODate, Occurrence } from '../domain/types';
 import type { Store } from '../store';
 import { Button, EmptyState } from './components';
 import { MonthCalendar } from './MonthCalendar';
-import { OccurrenceRow } from './OccurrenceRow';
 
 export function TodayScreen({
   store,
@@ -16,20 +15,16 @@ export function TodayScreen({
   month,
   onChangeDate,
   onChangeMonth,
-  onEdit,
-  onDefer,
   onAdd,
-  onCopyIban,
+  row,
 }: {
   store: Store;
   date: ISODate;
   month: ISODate;
   onChangeDate: (date: ISODate) => void;
   onChangeMonth: (month: ISODate) => void;
-  onEdit: (occurrence: Occurrence) => void;
-  onDefer: (occurrence: Occurrence) => void;
   onAdd: () => void;
-  onCopyIban: (iban: string) => void;
+  row: (occurrence: Occurrence) => React.ReactNode;
 }) {
   const plan = store.planFor(date);
   const isToday = date === store.today;
@@ -45,22 +40,6 @@ export function TodayScreen({
   const offset = D.diffDays(store.today, date);
   const relative =
     Math.abs(offset) <= 7 ? D.formatRelativeTR(date, store.today) : null;
-
-  const row = (o: Occurrence) => (
-    <OccurrenceRow
-      key={`${o.paymentId}-${o.originalDate}`}
-      occurrence={o}
-      categories={store.settings}
-      onCopyIban={onCopyIban}
-      onTogglePaid={(paid) =>
-        paid
-          ? store.setOccurrenceStatus(o, { status: 'paid' })
-          : store.clearOccurrenceStatus(o)
-      }
-      onDefer={() => onDefer(o)}
-      onEdit={() => onEdit(o)}
-    />
-  );
 
   return (
     <div className="space-y-4 lg:grid lg:grid-cols-[360px_1fr] lg:items-start lg:gap-6 lg:space-y-0">
@@ -105,7 +84,7 @@ export function TodayScreen({
       {plan.overdue.length > 0 && (
         <section>
           <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-danger">
-            Gecikmiş · {plan.overdue.length}
+            Gecikmeli · {plan.overdue.length}
           </h3>
           <div className="space-y-2">{plan.overdue.map(row)}</div>
         </section>

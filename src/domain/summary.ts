@@ -69,27 +69,3 @@ export function speakableSummary(plan: DayPlan, todayISO: ISODate = D.today()): 
 
   return lines.join(' ');
 }
-
-/** WhatsApp / paylaşım metni — PDF'e eşlik eder. */
-export function shareText(plan: DayPlan, todayISO: ISODate = D.today()): string {
-  const header = `📋 ${D.formatLongTR(plan.date)} — Ödeme Planı`;
-  const line = (o: Occurrence) => {
-    const mark = o.status === 'paid' ? '✅' : o.overdue ? '⚠️' : '•';
-    const amount = typeof o.payment.amount === 'number'
-      ? ` — ${formatMoneyShort(o.payment.amount, o.payment.currency)}`
-      : '';
-    return `${mark} ${o.payment.title}${amount}`;
-  };
-
-  const parts = [header, ''];
-  if (plan.overdue.length > 0) {
-    parts.push(`GECİKMİŞ (${plan.overdue.length})`, ...plan.overdue.map(line), '');
-  }
-  if (plan.items.length > 0) parts.push(...plan.items.map(line));
-  else if (plan.overdue.length === 0) parts.push('Bu güne ait ödeme yok.');
-
-  const totals = totalsPhrase(plan.totals);
-  if (totals) parts.push('', `Toplam: ${totals}`);
-  if (plan.date === todayISO) parts.push('', 'Timeless ile hazırlandı');
-  return parts.join('\n');
-}

@@ -8,7 +8,7 @@ import { planToDoc } from '../domain/doc';
 import { buildReport, buildPeriodReport } from '../domain/report';
 import { periodRange } from '../domain/stats';
 import type { Contact, Currency, ISODate } from '../domain/types';
-import { previewExcel, saveDocument, shareDocument, sendDocument } from '../services/share';
+import { previewExcel, saveDocument, shareDocument } from '../services/share';
 import { platformKind } from '../services/platform';
 import type { Store } from '../store';
 import { Button, Field, inputClass, Sheet } from './components';
@@ -163,23 +163,12 @@ export function ShareSheet({
         </div>
       </div>
 
-      <Field label="Kime?">
-        <div className="flex gap-2">
-          <select
-            className={inputClass}
-            value={contactId}
-            onChange={(e) => setContactId(e.target.value)}
-          >
-            <option value="">WhatsApp'ta ben seçeyim</option>
-            {store.contacts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <Button onClick={onManageContacts}>Kişiler</Button>
-        </div>
-      </Field>
+      <ContactField
+        contacts={store.contacts}
+        value={contactId}
+        onChange={setContactId}
+        onManage={onManageContacts}
+      />
 
       <div className="mt-5 space-y-2">
         <Button
@@ -187,11 +176,7 @@ export function ShareSheet({
           size="lg"
           full
           disabled={busy}
-          onClick={() =>
-            periodKind === 'day'
-              ? run(() => shareDocument('pdf', doc, plan, store.today, contact))
-              : run(() => sendDocument('pdf', doc))
-          }
+          onClick={() => run(() => shareDocument('pdf', doc, contact))}
         >
           📄 PDF gönder
         </Button>
@@ -200,11 +185,7 @@ export function ShareSheet({
           size="lg"
           full
           disabled={busy}
-          onClick={() =>
-            periodKind === 'day'
-              ? run(() => shareDocument('excel', doc, plan, store.today, contact))
-              : run(() => sendDocument('excel', doc))
-          }
+          onClick={() => run(() => shareDocument('excel', doc, contact))}
         >
           📊 Excel gönder
         </Button>
@@ -221,9 +202,38 @@ export function ShareSheet({
       <p className="mt-3 text-center text-[11px] leading-relaxed text-muted">
         {onAndroid
           ? 'Dosya Belgeler klasörüne kaydedilir ve paylaş menüsünden WhatsApp’a gider.'
-          : 'Excel önizleme dosyayı indirir, tablo programında açılır. WhatsApp’a dosya otomatik eklenemediği için indirilen dosyayı sohbete sürüklemen gerekir.'}
+          : 'Dosya kopyalanır ve WhatsApp açılır: kişiyi seç, Ctrl+V yap, gönder. Yazı eklenmez.'}
       </p>
     </Sheet>
+  );
+}
+
+/** "Kime?" seçimi — gönderme panelinde ve günün planında aynı. */
+export function ContactField({
+  contacts,
+  value,
+  onChange,
+  onManage,
+}: {
+  contacts: Contact[];
+  value: string;
+  onChange: (id: string) => void;
+  onManage: () => void;
+}) {
+  return (
+    <Field label="Kime?">
+      <div className="flex gap-2">
+        <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">WhatsApp'ta ben seçeyim</option>
+          {contacts.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <Button onClick={onManage}>Kişiler</Button>
+      </div>
+    </Field>
   );
 }
 

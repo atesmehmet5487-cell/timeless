@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import * as D from '../domain/date';
+import { isOldPaid } from '../domain/schedule';
 import type { Store } from '../store';
 import { Button } from './components';
 
@@ -29,9 +30,7 @@ export function CleanupSection({
 
   const cutoff = D.addMonths(store.today, -months);
   // Silinecekler: kesim tarihinden eski, ödenmiş işaretler
-  const target = store.overrides.filter(
-    (o) => o.status === 'paid' && (o.deferredTo ?? o.originalDate) < cutoff,
-  ).length;
+  const target = store.overrides.filter((o) => isOldPaid(o, cutoff)).length;
 
   useEffect(() => {
     setTrashCount(store.payments.filter((p) => p.deletedAt).length);
