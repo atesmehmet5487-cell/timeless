@@ -298,42 +298,63 @@ export class FirestoreRepository implements Repository {
     };
   }
 
+  /**
+   * Önce yedeğin tamamı yazılır, 'replace' ise yedekte olmayanlar ancak ondan
+   * sonra silinir: yükleme yarıda kalırsa eldeki kayıtlar kaybolmaz. Her parça
+   * beklenir; biri yazılamazsa "yüklendi" denmez. Yeniden denemek zararsızdır.
+   */
   async importAll(data: BackupData, mode: 'replace' | 'merge'): Promise<void> {
-    if (mode === 'replace') {
-      const existing = await this.listPayments({ includeArchived: true, includeDeleted: true });
-      for (const payment of existing) await this.purgePayment(payment.id);
-    }
+    const overrideId = (o: Override) => `${o.paymentId}_${o.originalDate}`;
+    try {
+      await this.commitAll([
+        ...data.payments.map((p) => ({ name: 'payments' as const, id: p.id, value: clean(p) })),
+        ...data.overrides.map((o) => ({
+          name: 'overrides' as const,
+          id: overrideId(o),
+          value: clean({ ...o, id: overrideId(o) }),
+        })),
+        ...data.contacts.map((c) => ({ name: 'contacts' as const, id: c.id, value: clean(c) })),
+      ]);
+      await this.saveSettings(data.settings);
 
-    // Firestore toplu yazmada 500 işlem sınırı var; parçalara bölünür
-    const writes: (() => void)[] = [];
-    const db = cloudDb();
-    let batch = writeBatch(db);
-    let count = 0;
-
-    const push = (path: string, id: string, value: Record<string, unknown>) => {
-      batch.set(doc(db, path, id), value);
-      count++;
-      if (count === 450) {
-        const current = batch;
-        writes.push(() => void current.commit());
-        batch = writeBatch(db);
-        count = 0;
+      if (mode === 'replace') {
+        const [payments, overrides] = await Promise.all([
+          this.readAll<Payment>('payments'),
+          this.readAll<Override>('overrides'),
+        ]);
+        const keptPayments = new Set(data.payments.map((p) => p.id));
+        const keptOverrides = new Set(data.overrides.map(overrideId));
+        await this.commitAll([
+          ...payments
+            .filter((p) => !keptPayments.has(p.id))
+            .map((p) => ({ name: 'payments' as const, id: p.id })),
+          ...overrides
+            .filter((o) => !keptOverrides.has(overrideId(o)))
+            .map((o) => ({ name: 'overrides' as const, id: overrideId(o) })),
+        ]);
       }
-    };
-
-    for (const payment of data.payments) push(teamPath('payments'), payment.id, clean(payment));
-    for (const override of data.overrides) {
-      push(
-        teamPath('overrides'),
-        `${override.paymentId}_${override.originalDate}`,
-        clean({ ...override, id: `${override.paymentId}_${override.originalDate}` }),
+    } catch (error) {
+      throw new Error(
+        'Buluta yükleme tamamlanamadı. İnternet bağlantını kontrol edip yeniden dene.',
+        { cause: error },
       );
     }
-    for (const contact of data.contacts) push(teamPath('contacts'), contact.id, clean(contact));
+  }
 
-    for (const commit of writes) commit();
-    if (count > 0) await batch.commit();
-    await this.saveSettings(data.settings);
+  /** Firestore'un 500 işlem sınırı için parçalara böler; value yoksa siler. */
+  private async commitAll(
+    items: { name: Collection; id: string; value?: Record<string, unknown> }[],
+  ): Promise<void> {
+    const db = cloudDb();
+    for (let i = 0; i < items.length; i += 450) {
+      const batch = writeBatch(db);
+      for (const { name, id, value } of items.slice(i, i + 450)) {
+        const ref = doc(db, teamPath(name), id);
+        if (value) batch.set(ref, value);
+        else batch.delete(ref);
+      }
+      await batch.commit();
+    }
   }
 }
 

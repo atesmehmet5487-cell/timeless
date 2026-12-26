@@ -17,6 +17,9 @@ const DELETE = Symbol('deleteField');
 const fake = vi.hoisted(() => ({
   docs: new Map<string, Record<string, unknown>>(),
   listeners: new Set<{ prefix: string; fire: () => void }>(),
+  /** Kaçıncı toplu yazma hata versin (0 = hiçbiri). */
+  failCommit: 0,
+  commits: 0,
 }));
 
 function notify(path: string) {
@@ -68,7 +71,11 @@ vi.mock('firebase/firestore', () => {
           }),
         update: (ref: { path: string }, value: Data) =>
           ops.push(() => write(ref.path, value, { merge: true })),
-        commit: async () => ops.forEach((op) => op()),
+        commit: async () => {
+          if (++fake.commits === fake.failCommit) throw new Error('unavailable');
+          if (ops.length > 500) throw new Error('500 işlem sınırı');
+          ops.forEach((op) => op());
+        },
       };
     },
     runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<unknown>) =>
@@ -132,6 +139,8 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
   beforeEach(() => {
     fake.docs.clear();
     fake.listeners.clear();
+    fake.failCommit = 0;
+    fake.commits = 0;
     phone = new FirestoreRepository();
     computer = new FirestoreRepository();
   });
@@ -243,5 +252,54 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
 
     await computer.vault.clear();
     expect(await phone.vault.read()).toEqual({ meta: null, entries: [] });
+  });
+
+  describe('yedek geri yükleme', () => {
+    const bigBackup = async () => ({
+      version: 1 as const,
+      exportedAt: '2026-12-26T07:00:00.000Z',
+      payments: Array.from({ length: 1000 }, (_, i) => payment({ id: `y${i}` })),
+      overrides: [
+        makeOverride(await occurrenceOn(phone, payment({ id: 'y0' })), { status: 'paid' }),
+      ],
+      contacts: [],
+      settings: await phone.getSettings(),
+    });
+
+    it('500 sınırını aşan yedeğin tamamı yazılır', async () => {
+      await phone.importAll(await bigBackup(), 'merge');
+      expect(await computer.listPayments()).toHaveLength(1000);
+      expect(await computer.listOverrides()).toHaveLength(1);
+    });
+
+    it.each([1, 2, 3])('%i. parça yüklenemezse hata verir, eski kayıtlar durur', async (part) => {
+      await phone.savePayment(payment({ id: 'eski' }));
+      const backup = await bigBackup();
+      fake.failCommit = part;
+      await expect(phone.importAll(backup, 'replace')).rejects.toThrow('tamamlanamadı');
+      expect(await computer.getPayment('eski')).toBeDefined();
+    });
+
+    it('yerine koy: yedekte olmayan kayıt ve işaretler silinir', async () => {
+      const old = payment({ id: 'eski' });
+      const kept = payment({ id: 'y1' });
+      for (const p of [old, kept]) {
+        await phone.savePayment(p);
+        await phone.saveOverride(makeOverride(await occurrenceOn(phone, p), { status: 'paid' }));
+      }
+      await phone.importAll(await bigBackup(), 'replace');
+      expect(await computer.getPayment('eski')).toBeUndefined();
+      expect(await computer.listPayments()).toHaveLength(1000);
+      expect((await computer.listOverrides()).map((o) => o.paymentId)).toEqual(['y0']);
+    });
+
+    it('birleştir: yedekte olmayan kayıt ve işaret kalır', async () => {
+      const old = payment({ id: 'eski' });
+      await phone.savePayment(old);
+      await phone.saveOverride(makeOverride(await occurrenceOn(phone, old), { status: 'paid' }));
+      await phone.importAll(await bigBackup(), 'merge');
+      expect(await computer.listPayments()).toHaveLength(1001);
+      expect(await computer.listOverrides()).toHaveLength(2);
+    });
   });
 });
