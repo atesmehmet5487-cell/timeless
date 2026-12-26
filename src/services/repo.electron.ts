@@ -5,7 +5,7 @@
  * olduğunu bilmez. Veri kümesi küçük (ayda birkaç düzine kayıt), bu yüzden
  * her işlemde dosyanın tamamı okunup yazılır — indeks/karmaşık sorgu yok.
  */
-import { isOldPaid } from '../domain/schedule';
+import { clearedOverride, isOldPaid } from '../domain/schedule';
 import * as D from '../domain/date';
 import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
@@ -174,11 +174,11 @@ export class ElectronRepository implements Repository {
   async purgeOverridesBefore(date: ISODate): Promise<number> {
     let removed = 0;
     await this.save((data) => {
-      const before = data.overrides.length;
-      data.overrides = data.overrides.filter(
-        (o) => !isOldPaid(o, date),
-      );
-      removed = before - data.overrides.length;
+      data.overrides = data.overrides.map((o) => {
+        if (!isOldPaid(o, date)) return o;
+        removed++;
+        return clearedOverride(o);
+      });
     });
     return removed;
   }

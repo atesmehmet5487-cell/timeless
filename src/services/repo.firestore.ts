@@ -15,7 +15,7 @@
  * silinen not/IBAN geri geliyor, arşivden çıkarılan kayıt görünmüyor, işareti
  * kaldırılıp yeniden "ödendi" yapılan kalem silinmiş sayılıyordu.
  */
-import { isOldPaid } from '../domain/schedule';
+import { clearedOverride, isOldPaid } from '../domain/schedule';
 import {
   collection,
   deleteField,
@@ -200,15 +200,14 @@ export class FirestoreRepository implements Repository {
   }
 
   async purgeOverridesBefore(date: ISODate): Promise<number> {
-    const stale = (await this.readAll<Override>('overrides')).filter(
-      (o) => isOldPaid(o, date),
+    // Kaldırılmış işaretler hariç: onların günü yeniden ödenmemiş durumda
+    const stale = (await this.listOverrides()).filter((o) => isOldPaid(o, date));
+    await this.commitAll(
+      stale.map((o) => {
+        const id = `${o.paymentId}_${o.originalDate}`;
+        return { name: 'overrides' as const, id, value: clean({ ...clearedOverride(o), id }) };
+      }),
     );
-    if (stale.length === 0) return 0;
-    const batch = writeBatch(cloudDb());
-    for (const override of stale) {
-      batch.delete(doc(cloudDb(), teamPath('overrides'), `${override.paymentId}_${override.originalDate}`));
-    }
-    await batch.commit();
     return stale.length;
   }
 

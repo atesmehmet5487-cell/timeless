@@ -1,5 +1,5 @@
 /** IndexedDB (Dexie) tabanlı depo — Android ve tarayıcı için. */
-import { isOldPaid } from '../domain/schedule';
+import { clearedOverride, isOldPaid } from '../domain/schedule';
 import Dexie, { type EntityTable } from 'dexie';
 import * as D from '../domain/date';
 import type { NumberChange } from '../domain/numbering';
@@ -141,7 +141,7 @@ export class DexieRepository implements Repository {
     const stale = await this.db.overrides
       .filter((o) => isOldPaid(o, date))
       .toArray();
-    await this.db.overrides.bulkDelete(stale.map((o) => o.id));
+    await this.db.overrides.bulkPut(stale.map((o) => clearedOverride(o)));
     return stale.length;
   }
 

@@ -1,6 +1,6 @@
 /** Windows deposu: geri alma ve yedek yüklerken cihaz ayarlarının korunması. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeOverride } from '../domain/schedule';
+import { dayPlan, makeOverride } from '../domain/schedule';
 import { categoryOccurrences, summarizePeriod, totalsByCurrency } from '../domain/stats';
 import { DEFAULT_SETTINGS, type Occurrence, type Payment } from '../domain/types';
 import {
@@ -161,4 +161,22 @@ it('kategori listesinin toplamı gider çubuğuyla aynıdır, silinmiş kategori
     expect(totalsByCurrency(items)[0].total).toBe(row.total);
   }
   expect(categoryOccurrences(list, [], 'kira', DAY, DAY, opts).map((o) => o.paymentId)).toEqual(['p1']);
+});
+
+describe('geçmiş temizliği', () => {
+  it('ödenmiş eski kaydı gecikmeli olarak geri getirmez, ödenmemişe dokunmaz', async () => {
+    const paid = payment({ id: 'eski', recurrence: { type: 'once', date: '2026-03-01' } });
+    const unpaid = payment({ id: 'borc', recurrence: { type: 'once', date: '2026-03-02' } });
+    const o = { ...occurrence(paid), originalDate: '2026-03-01' };
+    await repo.saveOverride(makeOverride(o, { status: 'paid', note: 'x' }, new Date(2026, 2, 1)));
+    const plan = async () => dayPlan([paid, unpaid], await repo.listOverrides(), DAY, DAY);
+
+    expect(await repo.purgeOverridesBefore('2026-06-26')).toBe(1);
+    expect((await plan()).overdue.map((x) => x.paymentId)).toEqual(['borc']);
+    const [left] = await repo.listOverrides();
+    expect([left.cleared, left.note, left.paidAt]).toEqual([true, undefined, undefined]);
+    // Eski gün listelerinde de görünmez; ikinci temizlikte yeniden sayılmaz
+    expect(dayPlan([paid], [left], '2026-03-01', DAY).items).toHaveLength(0);
+    expect(await repo.purgeOverridesBefore('2026-06-26')).toBe(0);
+  });
 });

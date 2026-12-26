@@ -88,6 +88,8 @@ export interface Override {
   paidAt?: string;
   paidAmount?: number;
   note?: string;
+  /** Geçmiş temizliğinden geçti: hiçbir listede görünmez, gecikmeli de sayılmaz. */
+  cleared?: boolean;
   updatedAt: string;
 }
 

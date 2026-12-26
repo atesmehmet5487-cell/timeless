@@ -327,3 +327,29 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
     });
   });
 });
+
+describe('bulutta geçmiş temizliği', () => {
+  it('500 kayıttan fazlasını temizler, kaldırılmış işareti geri getirmez', async () => {
+    const { FirestoreRepository } = await import('./repo.firestore');
+    fake.docs.clear();
+    const repo = new FirestoreRepository();
+    const old = (id: string) => ({
+      id: `${id}_2026-01-05`,
+      paymentId: id,
+      originalDate: '2026-01-05',
+      status: 'paid' as const,
+      paidAt: '2026-01-05T10:00:00.000Z',
+      updatedAt: '2026-01-05T10:00:00.000Z',
+    });
+    for (let i = 0; i < 600; i++) await repo.saveOverride(old(`p${i}`));
+    await repo.saveOverride(old('kalkan'));
+    await repo.deleteOverride('kalkan_2026-01-05');
+
+    fake.commits = 0;
+    expect(await repo.purgeOverridesBefore('2026-06-01')).toBe(600);
+    expect(fake.commits).toBe(2);
+    const left = await repo.listOverrides();
+    expect(left).toHaveLength(600);
+    expect(left.every((o) => o.cleared && !o.paidAt)).toBe(true);
+  });
+});

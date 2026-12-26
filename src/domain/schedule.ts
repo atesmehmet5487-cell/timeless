@@ -40,7 +40,22 @@ function shownOn(o: Override): ISODate {
 
 /** Geçmiş temizliği: hem vadesi hem ödendiği gün kesim tarihinden eski mi? */
 export function isOldPaid(o: Override, cutoff: ISODate): boolean {
-  return o.status === 'paid' && (o.deferredTo ?? o.originalDate) < cutoff && shownOn(o) < cutoff;
+  return !o.cleared && o.status === 'paid' && (o.deferredTo ?? o.originalDate) < cutoff && shownOn(o) < cutoff;
+}
+
+/**
+ * Temizlenen kayıttan geriye kalan iz. Tamamen silinseydi seri o günü yeniden
+ * üretir, ödenmiş kayıt "gecikmeli" olarak geri gelirdi.
+ */
+export function clearedOverride(o: Override, now: Date = new Date()): Override {
+  return {
+    id: o.id,
+    paymentId: o.paymentId,
+    originalDate: o.originalDate,
+    status: 'paid',
+    cleared: true,
+    updatedAt: now.toISOString(),
+  };
 }
 
 function toOccurrence(
@@ -84,6 +99,7 @@ export function buildOccurrences(
   for (const payment of active) {
     for (const originalDate of paymentDates(payment, from, to)) {
       const override = index.get(overrideKey(payment.id, originalDate));
+      if (override?.cleared) continue;
       const occ = toOccurrence(payment, originalDate, override, todayISO);
       // Aralığın dışına taşındıysa burada gösterme — taşındığı günde görünecek.
       if (occ.date < from || occ.date > to) continue;
@@ -94,7 +110,7 @@ export function buildOccurrences(
 
   // Aralığın dışından buraya ertelenmiş ya da burada ödenmiş kayıtlar
   for (const o of overrides) {
-    if (o.status !== 'deferred' && o.status !== 'paid') continue;
+    if (o.cleared || (o.status !== 'deferred' && o.status !== 'paid')) continue;
     const day = shownOn(o);
     if (day === o.originalDate || day < from || day > to) continue;
     const key = overrideKey(o.paymentId, o.originalDate);
