@@ -28,7 +28,13 @@ export interface LicenseHandle {
   activate: (key: string) => Promise<string | null>;
 }
 
-export function useLicense(): LicenseHandle {
+const NO_LICENSE: LicenseHandle = {
+  loading: false,
+  status: null,
+  activate: () => Promise.resolve(null),
+};
+
+function useWindowsLicense(): LicenseHandle {
   const [status, setStatus] = useState<LicenseStatus | null>(null);
   const [loading, setLoading] = useState(() => !!bridge());
 
@@ -59,3 +65,5 @@ export function useLicense(): LicenseHandle {
 
   return { loading, status, activate };
 }
+
+export const useLicense: () => LicenseHandle = __LICENSE__ ? useWindowsLicense : () => NO_LICENSE;

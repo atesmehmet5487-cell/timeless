@@ -15,3 +15,6 @@ interface ImportMeta {
 
 /** package.json sürümü — derleme sırasında yerine yazılır (vite.config.ts). */
 declare const __APP_VERSION__: string;
+
+/** Telefon derlemesinde false: lisans yalnızca Windows sürümünde vardır. */
+declare const __LICENSE__: boolean;

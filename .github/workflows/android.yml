@@ -40,7 +40,7 @@ jobs:
         run: npm test
 
       - name: Web tarafını derle
-        run: npm run build
+        run: npm run build:phone
         # Bulut ayarları depoda durmaz; GitHub'da "Secrets and variables →
         # Actions" altında tutulur. (Firebase web anahtarı aslında gizli bir
         # sır değildir, uygulamanın içine gömülür; veriyi koruyan şey

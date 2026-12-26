@@ -427,7 +427,7 @@ export function SettingsScreen({
         />
       </section>
 
-      <LicenseSection license={license} />
+      {__LICENSE__ && <LicenseSection license={license} />}
 
       {/* Hakkında — hangi sürümün yüklü olduğu buradan görünür */}
       <section className="rounded-2xl border border-line bg-surface p-4 text-center">

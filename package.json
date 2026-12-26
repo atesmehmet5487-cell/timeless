@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:phone": "tsc -b && vite build --mode phone",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",

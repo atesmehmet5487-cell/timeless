@@ -258,7 +258,7 @@ export function App() {
     );
   }
 
-  if (license.status?.state === 'expired') {
+  if (__LICENSE__ && license.status?.state === 'expired') {
     return (
       <div className="flex h-full flex-col">
         <TitleBar />
@@ -290,7 +290,9 @@ export function App() {
   return (
     <div className="flex h-full flex-col">
       <TitleBar />
-      <LicenseNotice status={license.status} onOpen={() => setTab('settings')} />
+      {__LICENSE__ && (
+        <LicenseNotice status={license.status} onOpen={() => setTab('settings')} />
+      )}
       {/*
         Telefonda tek sütun (APK görünümü korunur), masaüstünde geniş ekran
         iki sütuna açılır. Kırılma noktası 1024px.
