@@ -38,18 +38,26 @@ export interface DocColumn {
   excelWidth: number;
 }
 
-export interface DocTable {
-  /** Yeşil şeritteki tek satırlık başlık. */
-  heading: string;
-  /** Dosya adında kullanılan kök: "odeme-plani-2026-09-15". */
-  fileStem: string;
+/** Aynı belgede alt alta duran tablolardan biri. */
+export interface DocSection {
+  /** Tablonun üstündeki şerit; tek tablolu belgede boştur. */
+  title?: string;
   columns: DocColumn[];
   rows: DocCell[][];
   /** Tablonun altındaki vurgulu toplam satırları. */
   totals: { label: string; value: string; number?: number; currency?: Currency }[];
-  footer: string;
   /** Boş tabloda gösterilecek not. */
   emptyNote?: string;
+}
+
+export interface DocTable extends DocSection {
+  /** Yeşil şeritteki tek satırlık başlık. */
+  heading: string;
+  /** Dosya adında kullanılan kök: "odeme-plani-2026-09-15". */
+  fileStem: string;
+  footer: string;
+  /** İlk tablonun altına eklenenler; sütun sayıları ilk tabloyla aynıdır. */
+  more?: DocSection[];
 }
 
 function money(value: number, currency: Currency): DocCell {
@@ -57,20 +65,27 @@ function money(value: number, currency: Currency): DocCell {
 }
 
 /* ------------------------------------------------------------------ */
-/* Günlük ödeme planı                                                  */
+/* Gelir ve ödeme planı                                                */
 /* ------------------------------------------------------------------ */
 
-export function planToDoc(report: ReportData): DocTable {
+/** Planın bir tablosunda değişen sözcükler. */
+const PLAN_WORDS = {
+  income: { title: 'GELİRLER', name: 'GELİR', all: 'GELİR TOPLAMI', total: 'ALINACAK TOPLAM' },
+  expense: { title: 'ÖDEMELER', name: 'ÖDEME', all: 'ÖDEME TOPLAMI', total: 'ÖDENECEK TOPLAM' },
+} as const;
+
+function planSection(report: ReportData, kind: EntryKind, hasNote: boolean): DocSection {
+  const words = PLAN_WORDS[kind];
   const columns: DocColumn[] = [
     { label: 'NO', align: 'center', width: 26, excelWidth: 6 },
     { label: 'TARİH', align: 'center', width: 62, excelWidth: 13 },
-    { label: 'ÖDEME', align: 'left', width: '*', excelWidth: 38 },
+    { label: words.name, align: 'left', width: '*', excelWidth: 38 },
     { label: 'KATEGORİ', align: 'center', width: 78, excelWidth: 14 },
     report.hasIban
       ? { label: 'IBAN', align: 'center' as const, width: 148, excelWidth: 30 }
       : { label: 'TEKRAR', align: 'center' as const, width: 96, excelWidth: 20 },
     // Not sütunu yalnızca en az bir kayıtta not varsa; ödeme adıyla alanı paylaşır
-    ...(report.hasNote
+    ...(hasNote
       ? [{ label: 'NOT', align: 'left' as const, width: '*' as const, excelWidth: 34 }]
       : []),
     { label: 'TUTAR', align: 'right', width: 88, excelWidth: 16 },
@@ -89,7 +104,7 @@ export function planToDoc(report: ReportData): DocTable {
         align: 'center',
         tone,
       },
-      ...(report.hasNote ? [{ text: row.note ?? '', align: 'left' as const, tone }] : []),
+      ...(hasNote ? [{ text: row.note ?? '', align: 'left' as const, tone }] : []),
       row.amount === null
         ? { text: '—', align: 'right', tone }
         : { ...money(row.amount, row.currency), tone, bold: !row.paid },
@@ -100,20 +115,87 @@ export function planToDoc(report: ReportData): DocTable {
   const totals = (Object.entries(report.totals) as [Currency, number][])
     .filter(([, value]) => value > 0)
     .map(([currency, value]) => ({
-      label: 'ÖDENECEK TOPLAM',
+      label: words.total,
       value: formatMoney(value, currency),
       number: value,
       currency,
     }));
 
+  // Alınan/ödenen satır varsa kalan tutar listenin toplamı değildir; ikisi de yazılır
+  const sums = new Map<Currency, number>();
+  if (report.rows.some((row) => row.paid)) {
+    for (const { amount, currency } of report.rows) {
+      if (amount) sums.set(currency, (sums.get(currency) ?? 0) + amount);
+    }
+  }
+  const all = [...sums].map(([currency, number]) => ({
+    label: words.all,
+    value: formatMoney(number, currency),
+    number,
+    currency,
+  }));
+
   return {
-    heading: report.heading,
-    fileStem: `odeme-listesi-${report.date}`,
+    title: words.title,
     columns,
     rows,
-    totals: totals.length > 0 ? totals : [{ label: 'ÖDENECEK TOPLAM', value: '—' }],
-    footer: report.footer,
-    emptyNote: 'Bu döneme ait ödeme yok.',
+    totals: [...all, ...(totals.length > 0 ? totals : [{ label: words.total, value: '—' }])],
+  };
+}
+
+/** Gelirler ve ödemeler ayrı tablolarda, ayrı toplamlarla; boş olan yazılmaz. */
+export function planToDoc(expense: ReportData, income?: ReportData): DocTable {
+  const hasNote = expense.hasNote || !!income?.hasNote;
+  const sections: DocSection[] = [];
+  if (income && income.rows.length > 0) sections.push(planSection(income, 'income', hasNote));
+  if (expense.rows.length > 0) sections.push(planSection(expense, 'expense', hasNote));
+  const [first, ...more] = sections;
+
+  return {
+    heading: expense.heading,
+    fileStem: `gelir-odeme-plani-${expense.date}`,
+    ...(first ?? {
+      ...planSection(expense, 'expense', false),
+      title: undefined,
+      totals: [],
+      emptyNote: 'Bu döneme ait gelir ya da ödeme yok.',
+    }),
+    more,
+    footer: expense.footer,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Şifre listesi                                                       */
+/* ------------------------------------------------------------------ */
+
+/** Kasadaki kayıtların dökümü; şifreler belgede açık yazılır. */
+export function secretsToDoc(
+  secrets: { title: string; username: string; password: string; note: string }[],
+  owner: string | undefined,
+  todayISO: string,
+): DocTable {
+  const name = owner?.trim().toLocaleUpperCase('tr');
+  return {
+    heading: name ? `${name} · ŞİFRE LİSTESİ` : 'ŞİFRE LİSTESİ',
+    fileStem: `sifre-listesi-${todayISO}`,
+    columns: [
+      { label: 'NO', align: 'center', width: 26, excelWidth: 6 },
+      { label: 'BAŞLIK', align: 'left', width: '*', excelWidth: 28 },
+      { label: 'KULLANICI ADI', align: 'left', width: 180, excelWidth: 32 },
+      { label: 'ŞİFRE', align: 'left', width: 200, excelWidth: 36 },
+      { label: 'NOT', align: 'left', width: '*', excelWidth: 36 },
+    ],
+    rows: secrets.map((secret, index): DocCell[] => [
+      { text: String(index + 1), number: index + 1, align: 'center' },
+      { text: secret.title, bold: true },
+      { text: secret.username },
+      { text: secret.password },
+      { text: secret.note },
+    ]),
+    totals: [],
+    footer: `${D.formatShortTR(todayISO)} tarihinde Timeless ile hazırlandı · gizli belge`,
+    emptyNote: 'Kasada kayıt yok.',
   };
 }
 

@@ -41,11 +41,14 @@ export function SettingsScreen({
   license,
   onToast,
   onOpenAuth,
+  onExit,
 }: {
   store: Store;
   license: LicenseHandle;
   onToast: (m: string) => void;
   onOpenAuth: () => void;
+  /** Tarayıcıda verilmez; sayfa kendini kapatamaz. */
+  onExit?: () => void;
 }) {
   const [permission, setPermission] = useState<PermissionState>('default');
   /**
@@ -432,6 +435,14 @@ export function SettingsScreen({
 
       {__LICENSE__ && <LicenseSection license={license} />}
 
+      {onExit && (
+        <section className="rounded-2xl border border-line bg-surface p-4">
+          <Button variant="danger" size="lg" full onClick={onExit}>
+            🚪 Güvenli çıkış
+          </Button>
+        </section>
+      )}
+
       {/* Hakkında — hangi sürümün yüklü olduğu buradan görünür */}
       <section className="rounded-2xl border border-line bg-surface p-4 text-center">
         <p className="font-semibold">Timeless Ödeme Asistanı</p>
@@ -471,7 +482,7 @@ function StartupSection({ store, onToast }: { store: Store; onToast: (m: string)
         />
         <ToggleRow
           label="Günün planını ekrana getir"
-          hint="Ödeme olan günlerde, belirlediğin saatte bugünün ödeme planı açılır. Bilgisayar o saatte kapalıysa program açılınca gelir."
+          hint="Gelir ya da ödeme olan günlerde, belirlediğin saatte bugünün gelir ve ödeme planı açılır. Bilgisayar o saatte kapalıysa program açılınca gelir."
           checked={store.settings.planPopupEnabled}
           onChange={(v) => patch({ planPopupEnabled: v })}
         >

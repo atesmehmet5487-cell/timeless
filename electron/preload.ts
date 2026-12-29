@@ -35,14 +35,15 @@ const api = {
   desktop: {
     ready: () => ipcRenderer.invoke('desktop:ready'),
     show: () => ipcRenderer.invoke('desktop:show'),
+    quit: () => ipcRenderer.invoke('desktop:quit'),
     getAutoStart: () => ipcRenderer.invoke('desktop:getAutoStart'),
     setAutoStart: (enabled: boolean) => ipcRenderer.invoke('desktop:setAutoStart', enabled),
     onHide: (run: () => void) => listen('desktop:hide', () => run()),
     onPlan: (run: (auto: boolean) => void) => listen('desktop:plan', (auto) => run(auto === true)),
   },
   share: {
-    whatsapp: (name: string, data: Uint8Array, phone: string | null) =>
-      ipcRenderer.invoke('share:whatsapp', name, data, phone),
+    saveAndSend: (name: string, data: Uint8Array, phone: string | null) =>
+      ipcRenderer.invoke('share:saveAndSend', name, data, phone),
   },
   shell: {
     openPath: (path: string) => ipcRenderer.invoke('app:openPath', path),

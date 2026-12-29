@@ -7,6 +7,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -17,9 +18,9 @@ import {
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { License, machineCode } from './license';
-import { copyDocument, whatsappTarget } from './share';
+import { copyFile, safeFileName, whatsappTarget } from './share';
 import { isHiddenStart, loginItem, PlanClock } from './startup';
 import { read, update, write, type Database } from './store';
 
@@ -187,7 +188,7 @@ function buildTrayMenu(): void {
     Menu.buildFromTemplate([
       { label: 'Timeless’ı aç', click: showWindow },
       {
-        label: 'Bugünün ödeme planı',
+        label: 'Bugünün gelir ve ödeme planı',
         click: () => {
           showWindow();
           win?.webContents.send('desktop:plan', false);
@@ -203,13 +204,15 @@ function buildTrayMenu(): void {
       { type: 'separator' },
       {
         label: 'Çıkış',
-        click: () => {
-          quitting = true;
-          app.quit();
-        },
+        click: quit,
       },
     ]),
   );
+}
+
+function quit(): void {
+  quitting = true;
+  app.quit();
 }
 
 function createWindow(): void {
@@ -357,24 +360,58 @@ function registerIpc(): void {
     win?.setAlwaysOnTop(false);
     return true;
   });
+  ipcMain.handle('desktop:quit', () => {
+    // Yanıt pencere kapanmadan ekrana ulaşsın
+    setImmediate(quit);
+  });
   ipcMain.handle('desktop:getAutoStart', () => getAutoStart());
   ipcMain.handle('desktop:setAutoStart', (_event, enabled: unknown) =>
     setAutoStart(enabled === true),
   );
 
+  /** Belgelerin son kaydedildiği klasör; ilk seferde Belgeler. */
+  let saveFolder = app.getPath('documents');
+
   ipcMain.handle(
-    'share:whatsapp',
+    'share:saveAndSend',
     async (_event, name: unknown, data: unknown, phone: unknown) => {
       if (!(data instanceof Uint8Array)) throw new Error('belge okunamadı');
+      const fileName = safeFileName(String(name));
+      const options = {
+        title: 'Belgeyi kaydet',
+        defaultPath: join(saveFolder, fileName),
+        filters: [
+          fileName.endsWith('.pdf')
+            ? { name: 'PDF', extensions: ['pdf'] }
+            : { name: 'Excel', extensions: ['xlsx'] },
+        ],
+      };
+      const choice = await (win
+        ? dialog.showSaveDialog(win, options)
+        : dialog.showSaveDialog(options));
+      if (choice.canceled || !choice.filePath) return { status: 'cancelled' };
+      const file = choice.filePath;
       try {
-        await copyDocument(join(app.getPath('temp'), 'timeless-gonder'), String(name), data);
+        writeFileSync(file, data);
+      } catch (error) {
+        // En sık sebep: aynı adlı dosya Excel'de açık
+        log(`belge kaydedilemedi: ${String(error)}`);
+        return { status: 'not-saved', name: basename(file) };
+      }
+      saveFolder = dirname(file);
+
+      let copied = true;
+      try {
+        await copyFile(file);
       } catch (error) {
         log(`belge kopyalanamadı: ${String(error)}`);
-        throw error;
+        copied = false;
+        // Kullanıcı dosyayı buradan sohbete sürükleyebilsin
+        shell.showItemInFolder(file);
       }
       const installed = app.getApplicationNameForProtocol('whatsapp://') !== '';
       await shell.openExternal(whatsappTarget(phone ? String(phone) : null, installed));
-      return true;
+      return { status: copied ? 'ready' : 'not-copied', name: basename(file) };
     },
   );
 

@@ -33,6 +33,14 @@ service cloud.firestore {
       allow read, write: if benim(uid);
     }
 
+    // Şifre kasasının kurtarma anahtarı. Açık kalmış bir oturum okuyamaz:
+    // son 5 dakikada hesap şifresiyle yeniden girilmiş olmalı.
+    match /recovery/{uid} {
+      allow get: if benim(uid)
+        && request.time.toMillis() - request.auth.token.auth_time * 1000 < 300000;
+      allow create, update, delete: if benim(uid);
+    }
+
     // Yukarıda açıkça izin verilmeyen her şey kapalı
     match /{document=**} {
       allow read, write: if false;

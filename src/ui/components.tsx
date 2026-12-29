@@ -14,7 +14,7 @@ export function Button({
 }: {
   children: ReactNode;
   onClick?: () => void;
-  variant?: 'primary' | 'ghost' | 'danger' | 'ok' | 'quiet';
+  variant?: 'primary' | 'ghost' | 'danger' | 'income' | 'quiet';
   size?: 'sm' | 'md' | 'lg';
   disabled?: boolean;
   type?: 'button' | 'submit';
@@ -24,7 +24,7 @@ export function Button({
 }) {
   const variants = {
     primary: 'bg-accent text-white hover:brightness-105 active:brightness-95 shadow-sm',
-    ok: 'bg-ok-soft text-ok hover:brightness-97',
+    income: 'bg-income text-white hover:brightness-105 active:brightness-95 shadow-sm',
     danger: 'bg-danger-soft text-danger hover:brightness-97',
     ghost: 'bg-surface-2 text-ink-soft hover:text-ink',
     quiet: 'text-ink-soft hover:bg-surface-2',

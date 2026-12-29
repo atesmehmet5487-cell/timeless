@@ -1,15 +1,15 @@
-/** Belirlenen saatte ya da saat yanı menüsünden açılan "Bugünün ödeme planı". */
+/** Belirlenen saatte ya da saat yanı menüsünden açılan "Bugünün gelir ve ödeme planı". */
 import { useState } from 'react';
 import * as D from '../domain/date';
 import { planToDoc } from '../domain/doc';
 import { buildReport } from '../domain/report';
-import { totalsByCurrency } from '../domain/stats';
+import type { EntryKind } from '../domain/category';
 import type { Occurrence } from '../domain/types';
-import { shareDocument, type DocumentKind } from '../services/share';
+import { saveAndSendDocument, type DocumentKind } from '../services/share';
 import type { Store } from '../store';
-import { Button, Sheet } from './components';
-import { TotalsBox } from './DateRange';
-import { ContactField } from './ShareSheet';
+import { Sheet } from './components';
+import { ContactField, SendButtons } from './ShareSheet';
+import { PlanLists } from './TodayScreen';
 
 export function PlanSheet({
   store,
@@ -19,23 +19,27 @@ export function PlanSheet({
   onManageContacts,
 }: {
   store: Store;
-  row: (occurrence: Occurrence) => React.ReactNode;
+  row: (occurrence: Occurrence, kind: EntryKind) => React.ReactNode;
   onClose: () => void;
   onResult: (message: string) => void;
   onManageContacts: () => void;
 }) {
   const [contactId, setContactId] = useState('');
   const [busy, setBusy] = useState(false);
-  const plan = store.planFor(store.today);
-  const all = [...plan.overdue, ...plan.items];
+  const expenses = store.planFor(store.today);
+  const incomes = store.incomePlanFor(store.today);
+  const empty = [expenses, incomes].every((p) => p.items.length + p.overdue.length === 0);
 
   const send = async (kind: DocumentKind) => {
     setBusy(true);
     try {
       const { documentOwner } = store.settings;
-      const doc = planToDoc(buildReport(plan, store.today, documentOwner, store.settings));
+      const doc = planToDoc(
+        buildReport(expenses, store.today, documentOwner, store.settings),
+        buildReport(incomes, store.today, documentOwner, store.settings, 'income'),
+      );
       const contact = store.contacts.find((c) => c.id === contactId);
-      onResult((await shareDocument(kind, doc, contact)).message);
+      onResult((await saveAndSendDocument(kind, doc, contact)).message);
     } catch (error) {
       onResult(error instanceof Error ? error.message : 'Gönderilemedi');
     } finally {
@@ -44,41 +48,26 @@ export function PlanSheet({
   };
 
   return (
-    <Sheet open title="Bugünün ödeme planı" onClose={onClose}>
+    <Sheet open title="Bugünün gelir ve ödeme planı" onClose={onClose}>
       <p className="mb-3 text-sm text-muted">{D.formatLongTR(store.today)}</p>
-      <div className="mb-4 space-y-2">
-        {all.map(row)}
-        {all.length === 0 && (
-          <p className="py-6 text-center text-sm text-muted">Bugün ödeme yok.</p>
+      <div className="mb-5">
+        {empty ? (
+          <p className="py-6 text-center text-sm text-muted">Bugün gelir ya da ödeme yok.</p>
+        ) : (
+          <PlanLists incomes={incomes} expenses={expenses} row={row} />
         )}
       </div>
-      {all.length > 0 && (
+      {!empty && (
         <div className="pb-5">
-          <TotalsBox label={`Toplam (${all.length} ödeme)`} totals={totalsByCurrency(all)} split />
-          <div className="mt-4">
-            <ContactField
-              contacts={store.contacts}
-              value={contactId}
-              onChange={setContactId}
-              onManage={onManageContacts}
-            />
-          </div>
-          <div className="flex gap-2">
-            <Button variant="primary" size="lg" full disabled={busy} onClick={() => void send('pdf')}>
-              📄 PDF gönder
-            </Button>
-            <Button
-              variant="primary"
-              size="lg"
-              full
-              disabled={busy}
-              onClick={() => void send('excel')}
-            >
-              📊 Excel gönder
-            </Button>
-          </div>
+          <ContactField
+            contacts={store.contacts}
+            value={contactId}
+            onChange={setContactId}
+            onManage={onManageContacts}
+          />
+          <SendButtons busy={busy} onSend={(kind) => void send(kind)} />
           <p className="mt-3 text-center text-[11px] text-muted">
-            Dosya kopyalanır ve WhatsApp açılır: kişiyi seç, Ctrl+V yap, gönder. Yazı eklenmez.
+            Dosya önce kaydedilir, sonra WhatsApp açılır: kişiyi seç, Ctrl+V yap, gönder. Yazı eklenmez.
           </p>
         </div>
       )}

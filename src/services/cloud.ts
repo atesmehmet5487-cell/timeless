@@ -14,6 +14,7 @@ import {
   browserLocalPersistence,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
   signOut,
@@ -113,7 +114,10 @@ export function watchSession(handler: (user: CloudUser | null) => void): () => v
 }
 
 /** Hata kodlarını Türkçeye çevirir; ham Firebase metni kullanıcıya gösterilmez. */
-function friendlyError(error: unknown): Error {
+function friendlyError(
+  error: unknown,
+  fallback = 'Giriş yapılamadı. Bağlantını kontrol et.',
+): Error {
   const code = (error as { code?: string }).code ?? '';
   const messages: Record<string, string> = {
     'auth/invalid-email': 'E-posta adresi geçersiz.',
@@ -127,7 +131,7 @@ function friendlyError(error: unknown): Error {
     'auth/operation-not-allowed':
       'E-posta ile giriş Firebase panelinde açık değil (Authentication → Sign-in method).',
   };
-  return new Error(messages[code] ?? 'Giriş yapılamadı. Bağlantını kontrol et.');
+  return new Error(messages[code] ?? fallback);
 }
 
 export async function signIn(email: string, password: string): Promise<CloudUser> {
@@ -137,6 +141,20 @@ export async function signIn(email: string, password: string): Promise<CloudUser
   } catch (error) {
     throw friendlyError(error);
   }
+}
+
+/** Hesabın kendi adresine, hesap şifresini yenileme bağlantısı yollar. */
+export async function sendResetMail(): Promise<string> {
+  const auth = cloudAuth();
+  const email = auth.currentUser?.email;
+  if (!email) throw new Error('Önce Ayarlar’dan bulut hesabına gir.');
+  auth.languageCode = 'tr';
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (error) {
+    throw friendlyError(error, 'Mail yollanamadı. Bağlantını kontrol et.');
+  }
+  return email;
 }
 
 export async function signUp(

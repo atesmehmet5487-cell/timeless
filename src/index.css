@@ -27,6 +27,8 @@
   --color-warn-soft: #fdf1dc;
   --color-danger: #d92d20;
   --color-danger-soft: #fdeceb;
+  /* "Gelir ekle" düğmesi; seçilen renge ve temaya göre aşağıda değişir */
+  --color-income: #22a957;
 
   --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
   --radius-card: 16px;
@@ -214,4 +216,33 @@ body {
 /* Vurgunun açık tonu renkten türetilir; her temada doğru tonu alır. */
 :root {
   --color-accent-soft: color-mix(in srgb, var(--color-accent) 13%, var(--color-canvas));
+}
+
+/*
+ * "Gelir ekle" düğmesi: her renkte açık yeşil kalır, üstündeki yazı beyazdır.
+ * Yeşilin tonu seçilen renge uyar; yeşil ve turkuazda "Ödeme ekle" ile
+ * karışmasın diye fıstık yeşiline kayar. Koyu zeminde biraz açılır.
+ */
+:root {
+  --income-tone: #22a957;
+  --income-light: 0%;
+  --color-income: color-mix(in srgb, var(--income-tone), white var(--income-light));
+}
+:root[data-accent='yesil'],
+:root[data-accent='turkuaz'] {
+  --income-tone: #6da314;
+}
+:root[data-accent='mor'] {
+  --income-tone: #17a673;
+}
+:root[data-accent='turuncu'] {
+  --income-tone: #46a52c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --income-light: 8%;
+  }
+}
+:root[data-theme='dark'] {
+  --income-light: 8%;
 }

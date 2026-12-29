@@ -157,7 +157,7 @@ export interface Settings {
   /** Silinen yerleşik kategoriler. */
   hiddenCategories: string[];
   /**
-   * PDF/Excel başlığında görünen ad: "MEHMET ATEŞ · 12 EYLÜL 2026 ÖDEME PLANI".
+   * PDF/Excel başlığında görünen ad: "MEHMET ATEŞ · 12 EYLÜL 2026 GELİR VE ÖDEME PLANI".
    * Boşsa yalnızca tarih kısmı yazılır.
    */
   documentOwner: string;

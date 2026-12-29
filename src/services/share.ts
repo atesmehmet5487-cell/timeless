@@ -1,9 +1,10 @@
 /**
- * Belgeleri (günlük ödeme planı, gider tablosu) dışarı çıkarma: PDF ve Excel.
+ * Belgeleri (gelir ve ödeme planı, gelir/gider tabloları) dışarı çıkarma: PDF ve Excel.
  *
  * Android: dosya Belgeler klasörüne yazılır ve sistem paylaş menüsüyle
  *   WhatsApp'a dosya olarak gider.
- * Windows: dosya kopyalanır, WhatsApp açılır, kullanıcı yapıştırır. Yazı eklenmez.
+ * Windows: dosya kaydedilir ve kopyalanır, WhatsApp açılır, kullanıcı yapıştırır.
+ *   Yazı eklenmez.
  * Tarayıcı: dosya indirilir, WhatsApp açılır; kullanıcı dosyayı sohbete sürükler.
  */
 import { Directory, Filesystem } from '@capacitor/filesystem';
@@ -19,6 +20,8 @@ export interface ShareResult {
   message: string;
   /** Kaydedilen dosyanın yolu (varsa). */
   path?: string;
+  /** Kullanıcı kaydetme penceresini kapattı. */
+  cancelled?: boolean;
 }
 
 export type DocumentKind = 'pdf' | 'excel';
@@ -71,47 +74,72 @@ function downloadBlob(blob: Blob, fileName: string): void {
 
 const KIND_LABELS: Record<DocumentKind, string> = { pdf: 'PDF', excel: 'Excel' };
 
+/** Telefonda Belgeler klasörüne yazar; dosyanın adresini ve adını verir. */
+async function writeToDocuments(generated: GeneratedDocument) {
+  const data = await generated.base64();
+  const write = async (name: string) => {
+    const { uri } = await Filesystem.writeFile({
+      path: name,
+      data,
+      directory: Directory.Documents,
+      recursive: true,
+    });
+    return { uri, name };
+  };
+  try {
+    return await write(generated.fileName);
+  } catch {
+    // Uygulama silinip yeniden kurulduysa Android eski dosyanın üzerine yazdırmaz
+    return write(generated.fileName.replace(/(\.\w+)$/, `-${Date.now()}$1`));
+  }
+}
+
 /**
- * Belgeyi WhatsApp'a yalnızca dosya olarak gönderir, yazı eklemez.
+ * Telefonda kaydeder ve paylaş menüsünü açar. Yazı ya da başlık verilmez:
+ * WhatsApp'a yalnızca dosya gider.
+ */
+async function saveAndShareOnPhone(generated: GeneratedDocument): Promise<ShareResult> {
+  const { uri, name } = await writeToDocuments(generated);
+  const saved = `Belgeler klasörüne kaydedildi: ${name}`;
+  try {
+    await Share.share({ url: uri, dialogTitle: 'Nereye gönderilsin?' });
+  } catch {
+    // Paylaş menüsü kapatıldı; dosya yine de kayıtlı
+    return { message: `${saved} — gönderilmedi`, path: uri };
+  }
+  return { message: saved, path: uri };
+}
+
+/**
+ * Belgeyi önce kaydeder, sonra WhatsApp'a yalnızca dosya olarak gönderir.
  * Kişi verilmezse kime gideceği WhatsApp'ın kendi listesinden seçilir.
  */
-export async function shareDocument(
+export async function saveAndSendDocument(
   kind: DocumentKind,
   doc: DocTable,
   contact?: Contact,
 ): Promise<ShareResult> {
   const generated = await makeDocument(kind, doc);
+  if (platformKind() === 'android') return saveAndShareOnPhone(generated);
+
   const label = KIND_LABELS[kind];
-
-  if (platformKind() === 'android') {
-    const written = await Filesystem.writeFile({
-      path: generated.fileName,
-      data: await generated.base64(),
-      directory: Directory.Documents,
-      recursive: true,
-    });
-    await Share.share({
-      title: 'Ödeme Planı',
-      url: written.uri,
-      dialogTitle: 'Ödeme planını gönder',
-    });
-    return { message: 'Paylaşım penceresi açıldı', path: written.uri };
-  }
-
   const bridge = shareBridge();
   if (bridge) {
-    try {
-      const data = new Uint8Array(await (await generated.blob()).arrayBuffer());
-      const phone = contact ? normalizePhone(contact.phone) : null;
-      await bridge.whatsapp(generated.fileName, data, phone);
-      return {
-        message: contact
-          ? `${label} kopyalandı — ${contact.name} sohbetinde Ctrl+V yap, gönder`
-          : `${label} kopyalandı — WhatsApp'ta kişiyi seç, Ctrl+V yap, gönder`,
-      };
-    } catch {
-      /* kopyalanamadıysa eski yol: indir ve sürükle */
+    const data = new Uint8Array(await (await generated.blob()).arrayBuffer());
+    const phone = contact ? normalizePhone(contact.phone) : null;
+    const { status, name } = await bridge.saveAndSend(generated.fileName, data, phone);
+    if (status === 'cancelled') return { message: 'Kaydedilmedi, gönderilmedi', cancelled: true };
+    if (status === 'not-saved') {
+      throw new Error(`${name} kaydedilemedi. Dosya açıksa kapatıp yeniden dene.`);
     }
+    if (status === 'not-copied') {
+      return { message: `${label} kaydedildi — açılan klasörden dosyayı WhatsApp sohbetine sürükle` };
+    }
+    return {
+      message: contact
+        ? `${label} kaydedildi — ${contact.name} sohbetinde Ctrl+V yap, gönder`
+        : `${label} kaydedildi — WhatsApp'ta kişiyi seç, Ctrl+V yap, gönder`,
+    };
   }
 
   downloadBlob(await generated.blob(), generated.fileName);
@@ -125,35 +153,12 @@ export async function shareDocument(
 }
 
 /**
- * Belgeyi paylaşım penceresiyle gönderir — günün planına bağlı olmayan
- * çıktılar (gider tablosu) için.
- *
- * Telefonda dosyayı kaydedip "şimdi nereye kaydetti?" diye aratmak yerine
- * doğrudan paylaş menüsü açılır: WhatsApp'a dokun, kişiyi seç, gitsin.
- * Masaüstünde paylaş menüsü yok; orada dosya indirilir.
+ * Gelir/Gider sayfasının tabloları: telefonda kaydedilip paylaş menüsü açılır,
+ * masaüstünde yalnızca indirilir.
  */
-export async function sendDocument(
-  kind: DocumentKind,
-  doc: DocTable,
-  text?: string,
-): Promise<ShareResult> {
+export async function sendDocument(kind: DocumentKind, doc: DocTable): Promise<ShareResult> {
   const generated = await makeDocument(kind, doc);
-
-  if (platformKind() === 'android') {
-    const written = await Filesystem.writeFile({
-      path: generated.fileName,
-      data: await generated.base64(),
-      directory: Directory.Documents,
-      recursive: true,
-    });
-    await Share.share({
-      title: doc.heading,
-      text: text ?? doc.heading,
-      url: written.uri,
-      dialogTitle: 'Nereye gönderilsin?',
-    });
-    return { message: 'Paylaşım penceresi açıldı', path: written.uri };
-  }
+  if (platformKind() === 'android') return saveAndShareOnPhone(generated);
 
   downloadBlob(await generated.blob(), generated.fileName);
   return {
@@ -162,28 +167,14 @@ export async function sendDocument(
   };
 }
 
-/** Belgeyi dosya olarak kaydeder/indirir, paylaşmaz. */
+/** Yalnızca kaydeder; paylaşma menüsü ya da WhatsApp açılmaz (şifre listesi). */
 export async function saveDocument(kind: DocumentKind, doc: DocTable): Promise<ShareResult> {
   const generated = await makeDocument(kind, doc);
-
   if (platformKind() === 'android') {
-    const written = await Filesystem.writeFile({
-      path: generated.fileName,
-      data: await generated.base64(),
-      directory: Directory.Documents,
-      recursive: true,
-    });
-    return { message: `Belgeler klasörüne kaydedildi: ${generated.fileName}`, path: written.uri };
+    const { uri, name } = await writeToDocuments(generated);
+    return { message: `Belgeler klasörüne kaydedildi: ${name}`, path: uri };
   }
-
+  // Masaüstünde yeri soran pencere açılır; kullanıcı orada vazgeçebilir
   downloadBlob(await generated.blob(), generated.fileName);
-  return { message: `İndirildi: ${generated.fileName}`, path: generated.fileName };
-}
-
-/**
- * Excel önizlemesi: dosya indirilir, sistemdeki tablo programında açılır.
- * Tarayıcı bir .xlsx dosyasını kendi içinde gösteremediği için tek yol bu.
- */
-export function previewExcel(doc: DocTable): Promise<ShareResult> {
-  return saveDocument('excel', doc);
+  return { message: `${KIND_LABELS[kind]} hazır: ${generated.fileName}`, path: generated.fileName };
 }

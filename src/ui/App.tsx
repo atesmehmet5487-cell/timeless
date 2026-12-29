@@ -9,12 +9,14 @@ import { listenBackButton, useBack } from '../services/back';
 import type { UndoEntry } from '../domain/undo';
 import { desktop } from '../services/desktop';
 import { useLicense } from '../services/license';
+import { canExit } from '../services/exit';
 import { registerNotificationActions } from '../services/notify';
 import { speak, stopSpeaking, warmUpVoices } from '../services/tts';
 import { useStore } from '../store';
 import { Button } from './components';
 import { AuthSheet } from './AuthSheet';
 import { DeferSheet } from './DeferSheet';
+import { ExitSheet } from './ExitSheet';
 import { LicenseNotice, LicenseScreen } from './LicenseScreen';
 import { LockScreen } from './LockScreen';
 import { OccurrenceRow } from './OccurrenceRow';
@@ -85,8 +87,9 @@ export function App() {
 
   /** Silinen kaydın geri alma şeridi kapatıldıysa o işlem. */
   const [dismissedUndo, setDismissedUndo] = useState<UndoEntry | null>(null);
+  const [exitOpen, setExitOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
-  /** Plan saati geldi; ödeme olduğu görülünce pencere öne gelir. */
+  /** Plan saati geldi; kayıt olduğu görülünce pencere öne gelir. */
   const [planDue, setPlanDue] = useState(false);
 
   useEffect(() => warmUpVoices(), []);
@@ -99,6 +102,7 @@ export function App() {
         flushSync(() => {
           setUnlocked(false);
           setPlanOpen(false);
+          setExitOpen(false);
         }),
       ),
     [],
@@ -117,10 +121,10 @@ export function App() {
     if (ready) void desktop()?.ready();
   }, [ready]);
 
-  const todayPlan = store.planFor(store.today);
-  const hasPlan =
-    todayPlan.overdue.length > 0 ||
-    todayPlan.items.some((o) => o.status !== 'paid' && o.status !== 'skipped');
+  const hasPlan = [store.planFor(store.today), store.incomePlanFor(store.today)].some(
+    (p) =>
+      p.overdue.length > 0 || p.items.some((o) => o.status !== 'paid' && o.status !== 'skipped'),
+  );
   // Hesap açıksa bulut kayıtları beklenir; cihazdaki eski kopyaya bakılmaz
   const settled = !store.session || store.mode === 'cloud';
   const licenseOk = license.status?.state !== 'expired';
@@ -132,12 +136,12 @@ export function App() {
       setPlanOpen(true);
       void desktop()?.show();
     };
-    // Ödeme görünmüyorsa bulutun gelmesi için kısa süre beklenir
+    // Kayıt görünmüyorsa bulutun gelmesi için kısa süre beklenir
     const timer = setTimeout(open, hasPlan && settled ? 0 : 15_000);
     return () => clearTimeout(timer);
   }, [planDue, hasPlan, settled, licenseOk]);
 
-  // Geri tuşu: önce açık panel kapanır, sonra Bugün'e dönülür, oradan çıkılır
+  // Geri tuşu: önce açık panel kapanır, sonra Takvim'e dönülür, oradan çıkılır
   useEffect(() => listenBackButton(), []);
   const locked = !!store.settings.pinHash && !unlocked;
   useBack(tab !== 'today' && !locked, () => setTab('today'));
@@ -296,6 +300,11 @@ export function App() {
       >
         📄
       </IconButton>
+      {canExit() && (
+        <IconButton label="Güvenli çıkış" onClick={() => setExitOpen(true)}>
+          🚪
+        </IconButton>
+      )}
     </>
   );
 
@@ -324,7 +333,7 @@ export function App() {
         <nav className="no-scrollbar flex min-w-0 max-[479px]:flex-1 gap-0.5 overflow-x-auto rounded-xl bg-surface-2 p-1 text-xs">
           {(
             [
-              ['today', 'Bugün'],
+              ['today', 'Takvim'],
               ['payments', 'Kayıtlar'],
               ['report', 'Gelir/Gider'],
               ['vault', 'Şifreler'],
@@ -354,8 +363,8 @@ export function App() {
             month={month}
             onChangeDate={selectDate}
             onChangeMonth={setMonth}
-            onAdd={() => openNew()}
-            row={paymentRow}
+            onAdd={openNew}
+            row={row}
           />
         )}
         {tab === 'payments' && (
@@ -372,7 +381,13 @@ export function App() {
         )}
         {tab === 'vault' && <VaultScreen store={store} onToast={show} />}
         {tab === 'settings' && (
-          <SettingsScreen store={store} license={license} onToast={show} onOpenAuth={() => setAuthOpen(true)} />
+          <SettingsScreen
+            store={store}
+            license={license}
+            onToast={show}
+            onOpenAuth={() => setAuthOpen(true)}
+            onExit={canExit() ? () => setExitOpen(true) : undefined}
+          />
         )}
       </main>
 
@@ -393,7 +408,7 @@ export function App() {
       {tab !== 'vault' && (
         <div className="safe-bottom border-t border-line bg-surface/90 px-4 py-3 backdrop-blur">
           <div className="mx-auto flex items-center gap-2 lg:max-w-lg">
-            <Button variant="ok" size="lg" full onClick={() => openNew('income')}>
+            <Button variant="income" size="lg" full onClick={() => openNew('income')}>
               + Gelir<span className="max-[479px]:hidden"> ekle</span>
             </Button>
             <Button variant="primary" size="lg" full onClick={() => openNew()}>
@@ -407,7 +422,7 @@ export function App() {
       {planOpen && (
         <PlanSheet
           store={store}
-          row={paymentRow}
+          row={row}
           onClose={() => setPlanOpen(false)}
           onResult={(message) => show(message, 6000)}
           onManageContacts={() => setContactsOpen(true)}
@@ -487,6 +502,14 @@ export function App() {
         onClose={() => setContactsOpen(false)}
         onResult={show}
       />
+
+      {exitOpen && (
+        <ExitSheet
+          hasPin={!!store.settings.pinHash}
+          onClose={() => setExitOpen(false)}
+          onResult={show}
+        />
+      )}
 
       <Toast message={toast} />
       </div>

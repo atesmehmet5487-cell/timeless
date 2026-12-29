@@ -8,8 +8,10 @@ import { useEffect, useState } from 'react';
 import {
   changeVaultPassword,
   createVault,
+  exportVaultKey,
   openSecret,
   openVault,
+  recoverVault,
   sealSecret,
   vaultTombstone,
   type VaultMeta,
@@ -18,11 +20,14 @@ import {
 import {
   DEFAULT_GENERATOR,
   generatePassword,
-  isStrongPassword,
+  isValidVaultPassword,
   passwordRules,
   passwordStrength,
+  VAULT_PASSWORD_LENGTH,
   type GeneratorOptions,
 } from '../services/password';
+import { secretsToDoc } from '../domain/doc';
+import { saveDocument, type DocumentKind } from '../services/share';
 import type { Store } from '../store';
 import { Button, EmptyState, Field, inputClass, Sheet } from './components';
 
@@ -39,6 +44,35 @@ function errorText(error: unknown): string {
     return 'Bu işlem için internet bağlantısı gerekiyor.';
   }
   return error instanceof Error ? error.message : 'İşlem yapılamadı.';
+}
+
+/** Firebase kodu yalnızca kurtarma kullanılınca yüklenir. */
+const loadRecovery = () => import('../services/recovery');
+
+/** Mail ile kurtarma için açık bulut hesabı; yoksa null. */
+function cloudUser(store: Store) {
+  return store.mode === 'cloud' ? store.session : null;
+}
+
+/** Bu kasa, açık olan hesabın mailiyle kurtarılabilir mi? */
+function isRecoverable(store: Store, meta: VaultMeta): boolean {
+  const user = cloudUser(store);
+  return !!user && meta.recoveryUid === user.uid;
+}
+
+/** Kurtarmayı açar; kasa şifresi yanlışsa false döner. */
+async function enableRecovery(store: Store, meta: VaultMeta, password: string): Promise<boolean> {
+  const user = cloudUser(store);
+  if (!user) throw new Error('Önce Ayarlar’dan bulut hesabına gir.');
+  const exported = await exportVaultKey(meta, password);
+  if (!exported) return false;
+  await (await loadRecovery()).saveRecoveryKey(meta.id, exported);
+  await store.repo.vault.saveMeta({
+    ...meta,
+    recoveryUid: user.uid,
+    updatedAt: new Date().toISOString(),
+  });
+  return true;
 }
 
 export function VaultScreen({ store, onToast }: { store: Store; onToast: Toast }) {
@@ -85,9 +119,9 @@ export function VaultScreen({ store, onToast }: { store: Store; onToast: Toast }
       {!meta ? (
         <CreateVault
           store={store}
-          onCreated={(vaultId, created) => {
+          onCreated={(vaultId, created, message) => {
             setOpen({ vaultId, key: created, weak: false });
-            onToast('Kasa kuruldu');
+            onToast(message, 6000);
           }}
         />
       ) : !key ? (
@@ -128,6 +162,8 @@ function PasswordInput({
       type="password"
       className={inputClass}
       value={value}
+      // Açarken sınır yok: önceden kurulan uzun şifreler de girilebilmeli
+      maxLength={isNew ? VAULT_PASSWORD_LENGTH : undefined}
       autoFocus={autoFocus}
       autoComplete={isNew ? 'new-password' : 'off'}
       onChange={(e) => onChange(e.target.value)}
@@ -137,7 +173,7 @@ function PasswordInput({
 
 /** Yeni şifre + tekrarı; sorun varsa metnini, yoksa null döner. */
 function newPasswordProblem(password: string, again: string): string | null {
-  if (!isStrongPassword(password)) return 'Şifre listedeki kuralların hepsine uymalı.';
+  if (!isValidVaultPassword(password)) return 'Şifre listedeki kuralların hepsine uymalı.';
   return password === again ? null : 'İki şifre birbirini tutmuyor.';
 }
 
@@ -163,8 +199,10 @@ function CreateVault({
   onCreated,
 }: {
   store: Store;
-  onCreated: (vaultId: string, key: CryptoKey) => void;
+  onCreated: (vaultId: string, key: CryptoKey, message: string) => void;
 }) {
+  const user = cloudUser(store);
+  const [recovery, setRecovery] = useState(true);
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -178,8 +216,17 @@ function CreateVault({
     try {
       const { meta, key } = await createVault(password);
       await store.repo.vault.saveMeta(meta);
+      let message = 'Kasa kuruldu';
+      if (user && recovery) {
+        // Kasa kuruldu bile; kurtarma açılamazsa sonra yeniden denenebilir
+        try {
+          await enableRecovery(store, meta, password);
+        } catch (e) {
+          message = `Kasa kuruldu ama mail ile kurtarma açılamadı: ${errorText(e)}`;
+        }
+      }
       await store.reload();
-      onCreated(meta.id, key);
+      onCreated(meta.id, key, message);
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -206,8 +253,26 @@ function CreateVault({
       <Field label="Kasa şifresi (tekrar)">
         <PasswordInput value={again} onChange={setAgain} isNew />
       </Field>
+      {user && (
+        <label className="mb-3 flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={recovery}
+            onChange={(e) => setRecovery(e.target.checked)}
+          />
+          <span>
+            Unutursam mailimle kurtarabileyim
+            <span className="block text-xs break-all text-muted">{user.email}</span>
+          </span>
+        </label>
+      )}
       <p className="mb-3 text-xs text-warn">
-        Bu şifreyi unutma: hiçbir yerde saklanmaz, unutulursa kayıtlar geri getirilemez.
+        {user && recovery
+          ? 'Kasanın yedek anahtarı bulut hesabında durur; hesabına ya da mailine giren kasayı da açabilir.'
+          : 'Bu şifreyi unutma: hiçbir yerde saklanmaz, unutulursa kayıtlar geri getirilemez.'}
+        {!user && store.cloudConfigured &&
+          ' Mail ile kurtarma istersen önce Ayarlar’dan bulut hesabı aç.'}
       </p>
       <ErrorLine text={error} />
       <Button type="submit" variant="primary" full disabled={busy}>
@@ -231,7 +296,7 @@ function Unlock({
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  const [forgot, setForgot] = useState<'recover' | 'reset' | null>(null);
 
   const submit = async () => {
     setBusy(true);
@@ -239,7 +304,7 @@ function Unlock({
     try {
       const key = await openVault(meta, password);
       if (key) {
-        onOpen(key, !isStrongPassword(password));
+        onOpen(key, !isValidVaultPassword(password) && passwordStrength(password) === 'zayıf');
         return;
       }
       setError('Kasa şifresi yanlış.');
@@ -251,6 +316,7 @@ function Unlock({
   };
 
   return (
+    <>
     <form
       className="rounded-card border border-line bg-surface p-4"
       onSubmit={(e) => {
@@ -267,14 +333,213 @@ function Unlock({
         {busy ? 'Açılıyor…' : 'Kasayı aç'}
       </Button>
       <div className="mt-3 text-center">
-        <Button size="sm" variant="quiet" onClick={() => setResetting(true)}>
+        <Button
+          size="sm"
+          variant="quiet"
+          onClick={() => setForgot(isRecoverable(store, meta) ? 'recover' : 'reset')}
+        >
           Şifremi unuttum
         </Button>
       </div>
-      {resetting && (
-        <ResetSheet store={store} onClose={() => setResetting(false)} onToast={onToast} />
-      )}
     </form>
+    {forgot === 'recover' && (
+      <RecoverSheet
+        store={store}
+        meta={meta}
+        onOpen={(key) => onOpen(key, false)}
+        onReset={() => setForgot('reset')}
+        onClose={() => setForgot(null)}
+        onToast={onToast}
+      />
+    )}
+    {forgot === 'reset' && (
+      <ResetSheet store={store} meta={meta} onClose={() => setForgot(null)} onToast={onToast} />
+    )}
+    </>
+  );
+}
+
+/** Hesaba yenileme maili yollar, yeni hesap şifresiyle kasaya yeni şifre verir. */
+function RecoverSheet({
+  store,
+  meta,
+  onOpen,
+  onReset,
+  onClose,
+  onToast,
+}: {
+  store: Store;
+  meta: VaultMeta;
+  onOpen: (key: CryptoKey) => void;
+  onReset: () => void;
+  onClose: () => void;
+  onToast: Toast;
+}) {
+  const [sent, setSent] = useState(false);
+  const [account, setAccount] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const email = store.session?.email ?? '';
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(errorText(e));
+    }
+    setBusy(false);
+  };
+
+  const send = () =>
+    run(async () => {
+      await (await loadRecovery()).sendResetMail();
+      setSent(true);
+    });
+
+  const recover = () =>
+    run(async () => {
+      const problem = newPasswordProblem(password, again);
+      if (problem) throw new Error(problem);
+      const exported = await (await loadRecovery()).readRecoveryKey(meta.id, account);
+      const recovered = await recoverVault(meta, exported, password);
+      await store.repo.vault.saveMeta(recovered.meta);
+      await store.reload();
+      onToast('Kasa şifresi yenilendi, kayıtların duruyor');
+      onOpen(recovered.key);
+    });
+
+  return (
+    <Sheet open title="Kasa şifremi unuttum" onClose={onClose}>
+      <p className="mb-1 text-sm font-semibold">1. Mail iste</p>
+      <p className="mb-3 text-sm text-ink-soft">
+        <b className="break-all">{email}</b> adresine bir bağlantı gelir. Ona dokunup bulut hesabın
+        için yeni bir şifre belirle, sonra buraya dön. Mail gelmezse spam klasörüne bak.
+      </p>
+      <Button variant={sent ? 'ghost' : 'primary'} full disabled={busy} onClick={() => void send()}>
+        {sent ? '✓ Mail yollandı — yeniden yolla' : '✉ Mail yolla'}
+      </Button>
+      <form
+        className="mt-5 border-t border-line pt-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void recover();
+        }}
+      >
+        <p className="mb-3 text-sm font-semibold">2. Yeni kasa şifresi belirle</p>
+        <Field label="Bulut hesabının (yeni) şifresi">
+          <PasswordInput value={account} onChange={setAccount} />
+        </Field>
+        <Field label="Yeni kasa şifresi">
+          <PasswordInput value={password} onChange={setPassword} isNew />
+        </Field>
+        <RuleList password={password} />
+        <Field label="Yeni kasa şifresi (tekrar)">
+          <PasswordInput value={again} onChange={setAgain} isNew />
+        </Field>
+        <ErrorLine text={error} />
+        <Button type="submit" variant="primary" full disabled={busy || !account}>
+          {busy ? 'Bekle…' : 'Kasayı kurtar'}
+        </Button>
+      </form>
+      <p className="mt-3 text-xs text-muted">
+        Hesap şifren değişince öbür cihazların yeniden giriş isteyebilir.
+      </p>
+      <div className="mt-3 text-center">
+        <Button size="sm" variant="quiet" onClick={onReset}>
+          Kurtaramıyorum, kasayı sıfırla
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Kasa açıkken mail ile kurtarmayı açma ve kapatma. */
+function RecoverySettingsSheet({
+  store,
+  meta,
+  onClose,
+  onToast,
+}: {
+  store: Store;
+  meta: VaultMeta;
+  onClose: () => void;
+  onToast: Toast;
+}) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const user = cloudUser(store);
+  const enabled = isRecoverable(store, meta);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (enabled) {
+        await (await loadRecovery()).deleteRecoveryKey();
+        await store.repo.vault.saveMeta({
+          ...meta,
+          recoveryUid: undefined,
+          updatedAt: new Date().toISOString(),
+        });
+      } else if (!(await enableRecovery(store, meta, password))) {
+        setError('Kasa şifresi yanlış.');
+        setBusy(false);
+        return;
+      }
+      await store.reload();
+      onToast(enabled ? 'Mail ile kurtarma kapatıldı' : 'Mail ile kurtarma açıldı');
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open title="Mail ile kurtarma" onClose={onClose}>
+      {!user ? (
+        <p className="text-sm text-ink-soft">
+          Kasa şifreni unutursan mailinle kurtarabilmek için önce Ayarlar’dan bulut hesabı aç ya da
+          hesabına gir, sonra buraya dön.
+        </p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <p className="mb-3 text-sm text-ink-soft">
+            {enabled ? 'Açık. ' : 'Kapalı. '}Kasa şifreni unutursan{' '}
+            <b className="break-all">{user.email}</b> adresine gelen maille yeni şifre
+            belirleyebilirsin.
+          </p>
+          <p className="mb-3 rounded-xl bg-warn-soft p-3 text-xs text-ink-soft">
+            Bunun için kasanın yedek anahtarı bulut hesabında durur; hesabına ya da mailine giren
+            kasayı da açabilir. İkisinin şifresi güçlü olsun.
+          </p>
+          {!enabled && (
+            <Field label="Açmak için kasa şifreni yaz">
+              <PasswordInput value={password} onChange={setPassword} autoFocus />
+            </Field>
+          )}
+          <ErrorLine text={error} />
+          <Button
+            type="submit"
+            variant={enabled ? 'danger' : 'primary'}
+            full
+            disabled={busy || (!enabled && !password)}
+          >
+            {busy ? 'Bekle…' : enabled ? 'Kurtarmayı kapat' : 'Kurtarmayı aç'}
+          </Button>
+        </form>
+      )}
+    </Sheet>
   );
 }
 
@@ -282,10 +547,12 @@ const RESET_WORD = 'SİL';
 
 function ResetSheet({
   store,
+  meta,
   onClose,
   onToast,
 }: {
   store: Store;
+  meta: VaultMeta;
   onClose: () => void;
   onToast: Toast;
 }) {
@@ -295,7 +562,9 @@ function ResetSheet({
   return (
     <Sheet open title="Kasayı sıfırla" onClose={onClose}>
       <p className="mb-3 text-sm text-ink-soft">
-        Unutulan kasa şifresi geri getirilemez. Yeniden başlamak için kasadaki <b>bütün şifreler
+        {!isRecoverable(store, meta) &&
+          'Bu kasada mail ile kurtarma açılmamış, unutulan şifre geri getirilemez. '}
+        Yeniden başlamak için kasadaki <b>bütün şifreler
         kalıcı olarak silinir</b>. Ödeme kayıtların etkilenmez.
       </p>
       <Field label={`Onaylamak için ${RESET_WORD} yaz`}>
@@ -309,6 +578,10 @@ function ResetSheet({
         onClick={async () => {
           try {
             await store.repo.vault.clear();
+            // Silinen kasanın anahtarı bulutta kalmasın; silinemezse zararı yok
+            if (isRecoverable(store, meta)) {
+              await loadRecovery().then((r) => r.deleteRecoveryKey()).catch(() => undefined);
+            }
             onClose();
             await store.reload();
             onToast('Kasa sıfırlandı');
@@ -347,6 +620,8 @@ function VaultList({
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<{ initial: VaultSecret; id?: string } | null>(null);
   const [changing, setChanging] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [recovery, setRecovery] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -388,9 +663,19 @@ function VaultList({
     <>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-[17px] font-semibold">Şifrelerim</h2>
+        {items && items.length > 0 && (
+          <Button size="sm" onClick={() => setExporting(true)}>
+            📄 Liste al
+          </Button>
+        )}
         <Button size="sm" onClick={() => setChanging(true)}>
           Kasa şifresini değiştir
         </Button>
+        {store.cloudConfigured && (
+          <Button size="sm" onClick={() => setRecovery(true)}>
+            ✉ Mail ile kurtarma: {isRecoverable(store, meta) ? 'açık' : 'kapalı'}
+          </Button>
+        )}
         <Button size="sm" onClick={onLock}>
           🔒 Kilitle
         </Button>
@@ -399,8 +684,8 @@ function VaultList({
       {weak && (
         <div className="flex items-center gap-3 rounded-xl bg-warn-soft p-3">
           <p className="min-w-0 flex-1 text-xs text-ink-soft">
-            <b className="text-warn">Kasa şifren zayıf.</b> Kolay tahmin edilebilir; harf, rakam ve
-            işaret içeren daha uzun bir şifre seç. Kayıtların silinmez.
+            <b className="text-warn">Kasa şifren zayıf.</b> Kolay tahmin edilebilir; harf ve rakam
+            içeren {VAULT_PASSWORD_LENGTH} haneli bir şifre seç. Kayıtların silinmez.
           </p>
           <Button size="sm" variant="primary" onClick={() => setChanging(true)}>
             Değiştir
@@ -466,6 +751,24 @@ function VaultList({
         />
       )}
 
+      {exporting && items && (
+        <ExportSheet
+          store={store}
+          items={items}
+          onClose={() => setExporting(false)}
+          onToast={onToast}
+        />
+      )}
+
+      {recovery && (
+        <RecoverySettingsSheet
+          store={store}
+          meta={meta}
+          onClose={() => setRecovery(false)}
+          onToast={onToast}
+        />
+      )}
+
       {changing && (
         <ChangePasswordSheet
           store={store}
@@ -476,6 +779,53 @@ function VaultList({
         />
       )}
     </>
+  );
+}
+
+/** Bütün şifrelerin PDF ya da Excel dökümü. */
+function ExportSheet({
+  store,
+  items,
+  onClose,
+  onToast,
+}: {
+  store: Store;
+  items: Item[];
+  onClose: () => void;
+  onToast: Toast;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const save = async (kind: DocumentKind) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const doc = secretsToDoc(items, store.settings.documentOwner, store.today);
+      onToast((await saveDocument(kind, doc)).message);
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open title={`Şifre listesi (${items.length} kayıt)`} onClose={onClose}>
+      <p className="mb-4 rounded-xl bg-warn-soft p-3 text-xs text-ink-soft">
+        <b className="text-warn">Şifreler dosyada açık yazılır.</b> Dosyayı eline geçiren herkes
+        hepsini okuyabilir; işin bitince sil.
+      </p>
+      <ErrorLine text={error} />
+      <div className="space-y-2">
+        <Button variant="primary" size="lg" full disabled={busy} onClick={() => void save('pdf')}>
+          📄 PDF kaydet
+        </Button>
+        <Button variant="primary" size="lg" full disabled={busy} onClick={() => void save('excel')}>
+          📊 Excel kaydet
+        </Button>
+      </div>
+    </Sheet>
   );
 }
 

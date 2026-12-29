@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   generatePassword,
   isGuessable,
-  isStrongPassword,
+  isValidVaultPassword,
   passwordRules,
   passwordStrength,
 } from './password';
@@ -11,23 +11,24 @@ import { createVault, openVault } from './vault';
 describe('kasa şifresi kuralları', () => {
   it('her eksik kural ayrı ayrı görünür', () => {
     const failed = (p: string) => passwordRules(p).filter((r) => !r.ok).length;
-    expect(failed('Mavi!Kuş72x')).toBe(0);
-    expect(failed('Mavi!Ku72')).toBe(1); // 9 karakter
-    expect(failed('mavi!kuş72x')).toBe(1);
-    expect(failed('MAVİ!KUŞ72X')).toBe(1);
-    expect(failed('Mavi!Kuşlar')).toBe(1);
-    expect(failed('MaviKuş7294')).toBe(1);
-    expect(failed('')).toBe(6);
+    expect(failed('kuş72x')).toBe(0);
+    expect(failed('kuş72')).toBe(1); // 5 hane
+    expect(failed('kuş72xy')).toBe(1); // 7 hane
+    expect(failed('kuşlar')).toBe(1);
+    expect(failed('729416')).toBe(1);
+    expect(failed('')).toBe(4);
   });
 
-  it('Türkçe harfler büyük ve küçük harf sayılır', () => {
-    expect(isStrongPassword('ÇĞ!öşü72904')).toBe(true);
+  it('Türkçe harf ve işaret kullanılabilir', () => {
+    expect(isValidVaultPassword('Çğ!ö72')).toBe(true);
   });
 
   it('kurala uysa bile kolay tahmin edilen reddedilir', () => {
+    for (const p of ['ab1234', '4321ev', 'aaaa72', 'a1a1a1', 'qwer72']) {
+      expect(isGuessable(p), p).toBe(true);
+      expect(isValidVaultPassword(p), p).toBe(false);
+    }
     for (const p of [
-      'Ab!1234xyzK',
-      'Kedi!4321Ev',
       'Şifre!7294Kx',
       'ŞİFRE!7294kx',
       'Qwerty!7294',
@@ -36,14 +37,16 @@ describe('kasa şifresi kuralları', () => {
       'Galatasaray!19x',
     ]) {
       expect(isGuessable(p), p).toBe(true);
-      expect(isStrongPassword(p), p).toBe(false);
+      expect(passwordStrength(p), p).toBe('zayıf');
     }
   });
 
-  it('eski kısa şifreyle kurulmuş kasa açılmaya devam eder', async () => {
-    const { meta } = await createVault('123456');
-    expect(await openVault(meta, '123456')).not.toBeNull();
-    expect(isStrongPassword('123456')).toBe(false);
+  it('eski kurallarla kurulmuş kasalar açılmaya devam eder', async () => {
+    for (const old of ['123456', 'Mavi!Kuş72x']) {
+      const { meta } = await createVault(old);
+      expect(await openVault(meta, old)).not.toBeNull();
+      expect(isValidVaultPassword(old)).toBe(false);
+    }
   });
 });
 
@@ -61,7 +64,7 @@ describe('şifre üretici', () => {
     const made = Array.from({ length: 200 }, () => generatePassword());
     for (const p of made) {
       expect(p).toHaveLength(16);
-      expect(isStrongPassword(p), p).toBe(true);
+      expect(passwordStrength(p), p).toBe('güçlü');
     }
     expect(new Set(made).size).toBe(200);
   });

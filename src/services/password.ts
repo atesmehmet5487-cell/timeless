@@ -1,11 +1,12 @@
 /**
  * Şifre kuralları, güç ölçüsü ve şifre üretici.
  *
- * Kasa şifresi bütün kurallara uymak zorundadır. Kasaya yazılan şifrelerde
+ * Kasa şifresi en çok 6 hanedir (kullanıcının isteği); kısa olduğu için hepsi
+ * kullanılır, harf ve rakam birlikte istenir, kolay tahminler reddedilir. Kasaya yazılan şifrelerde
  * (e-Devlet, banka) kuralı o kurum koyar; orada yalnızca güç gösterilir.
  */
 
-export const MIN_VAULT_PASSWORD = 10;
+export const VAULT_PASSWORD_LENGTH = 6;
 
 export interface PasswordRule {
   label: string;
@@ -68,11 +69,12 @@ export function isGuessable(password: string): boolean {
 
 export function passwordRules(password: string): PasswordRule[] {
   return [
-    { label: `En az ${MIN_VAULT_PASSWORD} karakter`, ok: [...password].length >= MIN_VAULT_PASSWORD },
-    { label: 'Büyük harf (A, B, C)', ok: /\p{Lu}/u.test(password) },
-    { label: 'Küçük harf (a, b, c)', ok: /\p{Ll}/u.test(password) },
-    { label: 'Rakam (1, 2, 3)', ok: /\p{Nd}/u.test(password) },
-    { label: 'İşaret (! ? . * gibi)', ok: /[^\p{L}\p{M}\p{N}\s]/u.test(password) },
+    {
+      label: `${VAULT_PASSWORD_LENGTH} hane`,
+      ok: [...password].length === VAULT_PASSWORD_LENGTH,
+    },
+    { label: 'En az bir harf (A, b, ç)', ok: /\p{L}/u.test(password) },
+    { label: 'En az bir rakam (1, 2, 3)', ok: /\p{Nd}/u.test(password) },
     {
       label: 'Kolay tahmin edilmesin (1234, qwerty, “şifre” olmasın)',
       ok: password !== '' && !isGuessable(password),
@@ -80,7 +82,7 @@ export function passwordRules(password: string): PasswordRule[] {
   ];
 }
 
-export function isStrongPassword(password: string): boolean {
+export function isValidVaultPassword(password: string): boolean {
   return passwordRules(password).every((rule) => rule.ok);
 }
 
@@ -89,11 +91,10 @@ export type Strength = 'zayıf' | 'orta' | 'güçlü';
 export function passwordStrength(password: string): Strength {
   const length = [...password].length;
   if (length < 8 || isGuessable(password)) return 'zayıf';
-  if (isStrongPassword(password)) return 'güçlü';
   const kinds = [/\p{Lu}/u, /\p{Ll}/u, /\p{Nd}/u, /[^\p{L}\p{M}\p{N}\s]/u].filter((r) =>
     r.test(password),
   ).length;
-  if (length >= 16 && kinds >= 2) return 'güçlü';
+  if ((length >= 10 && kinds === 4) || (length >= 16 && kinds >= 2)) return 'güçlü';
   return kinds >= 2 ? 'orta' : 'zayıf';
 }
 

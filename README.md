@@ -75,12 +75,12 @@ electron/    Windows kabuğu: pencere, tepsi, JSON deposu, arka plan zamanlayıc
    bekleyen alarm sınırı için pencere 60 günle sınırlı ve uygulama her
    açılışta listeyi yeniliyor.
 5. **PDF ve Excel tek kaynaktan.** İkisi de `domain/doc.ts`'teki belge modelini
-   okur; günlük ödeme planı da gider tablosu da aynı yoldan geçer, biri değişip
+   okur; gelir ve ödeme planı da gider tablosu da aynı yoldan geçer, biri değişip
    diğeri geride kalamaz. Görünüm kullanıcının verdiği Excel örneğini izler:
    yeşil başlık şeridi, çerçeveli tablo, alt alta satırlar.
-6. **Paylaşımda platform farkı saklanmıyor.** Android'de PDF tek dokunuşta
-   WhatsApp'a dosya olarak gider. Masaüstünde WhatsApp'a dosya iliştirilemediği
-   için PDF indirilir, WhatsApp hazır metinle açılır — bu sınır arayüzde yazılı.
+6. **Paylaşımda platform farkı saklanmıyor.** Belge önce kaydedilir. Android'de
+   paylaş menüsünden WhatsApp'a dosya olarak gider. Masaüstünde WhatsApp'a dosya
+   iliştirilemediği için kopyalanır, kullanıcı Ctrl+V yapar — arayüzde yazılı.
 7. **Sesle kayıt yok (V1.0.3).** Mikrofonla ekleme kaldırıldı; kayıtlar
    formdan girilir. `nlp/` motoru formdaki kategori tahmininde kullanılıyor.
 
@@ -129,14 +129,14 @@ yükle" düğmesi aynı işi elle yapar.
 
 - [x] Faz 0 — İskelet, depolama katmanı (Dexie/IndexedDB), Repository arayüzü
 - [x] Faz 1 — Tekrar motoru + erteleme/gecikme mantığı
-- [x] Faz 2 — Bugün ekranı, ödeme ekle/düzenle, kayıtlar/arşiv/çöp kutusu
+- [x] Faz 2 — Takvim ekranı, ödeme ekle/düzenle, kayıtlar/arşiv/çöp kutusu
 - [x] Faz 3 — Türkçe komut motoru, sesli okuma (mikrofonla ekleme V1.0.3’te kaldırıldı)
 - [x] Faz 4 — Bildirimler: günlük özet, kalem hatırlatmaları, akşam kontrolü;
       Windows kabuğu (tepsi + arka plan zamanlayıcı), Android adaptörü
 - [x] Faz 5 — PDF + Excel üretimi, WhatsApp paylaşımı, kişi rehberi
 - [x] Gider tablosu — gün/hafta/ay/yıl, kategori dağılımı, PDF + Excel çıktısı
 - [x] Gelirler — kategoriler, "Alındı" işareti, gelir-gider özeti (gün/hafta/ay/yıl), PDF + Excel
-- [x] Şifre kasası — güçlü kasa şifresi kuralı, güç göstergesi, şifre üretici
+- [x] Şifre kasası — 6 haneli kasa şifresi, mail ile kurtarma, PDF/Excel dökümü, güç göstergesi, şifre üretici
 - [x] Kategoriler — "cari" dahil yerleşikler + kullanıcının kendi kategorileri;
       hepsinin adı düzeltilebilir, "Diğer" dışında hepsi silinebilir
 - [x] Not — kayda yazılan not PDF/Excel planında NOT sütununda görünür

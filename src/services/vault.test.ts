@@ -4,9 +4,11 @@ import type { Repository } from './repo';
 import {
   changeVaultPassword,
   createVault,
+  exportVaultKey,
   mergeVault,
   openSecret,
   openVault,
+  recoverVault,
   sealSecret,
   VaultExistsError,
   vaultTombstone,
@@ -54,6 +56,26 @@ describe('kasa şifrelemesi', () => {
     const next = (await changeVaultPassword(meta, 'eski-şifre', 'yeni-şifre'))!;
     expect(await openVault(next, 'eski-şifre')).toBeNull();
     expect(await openSecret((await openVault(next, 'yeni-şifre'))!, entry)).toEqual(SECRET);
+  });
+});
+
+describe('mail ile kurtarma', () => {
+  it('saklanan anahtarla yeni şifre verilir, kayıtlar ve kurtarma ayarı durur', async () => {
+    const created = await createVault('eski-şifre');
+    const entry = await sealSecret(created.key, SECRET);
+    expect(await exportVaultKey(created.meta, 'yanlış')).toBeNull();
+    const exported = (await exportVaultKey(created.meta, 'eski-şifre'))!;
+
+    // Anahtar saklandıktan sonra şifre değişse de kurtarma çalışır
+    const enabled = { ...created.meta, recoveryUid: 'u1' };
+    const changed = (await changeVaultPassword(enabled, 'eski-şifre', 'ara-şifre'))!;
+    expect(changed.recoveryUid).toBe('u1');
+
+    const recovered = await recoverVault(changed, exported, 'yeni-şifre');
+    expect(recovered.meta).toMatchObject({ id: created.meta.id, recoveryUid: 'u1' });
+    expect(await openSecret(recovered.key, entry)).toEqual(SECRET);
+    expect(await openVault(recovered.meta, 'ara-şifre')).toBeNull();
+    expect(await openSecret((await openVault(recovered.meta, 'yeni-şifre'))!, entry)).toEqual(SECRET);
   });
 });
 

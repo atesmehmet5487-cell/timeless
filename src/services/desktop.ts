@@ -5,6 +5,8 @@ interface DesktopBridge {
   ready(): Promise<boolean>;
   /** Pencereyi öne getirir. */
   show(): Promise<boolean>;
+  /** Programı tamamen kapatır (çarpı yalnızca gizler). */
+  quit(): Promise<void>;
   getAutoStart(): Promise<boolean>;
   setAutoStart(enabled: boolean): Promise<boolean>;
   /** Pencere gizlenmek üzere. */
@@ -13,9 +15,16 @@ interface DesktopBridge {
   onPlan(run: (auto: boolean) => void): () => void;
 }
 
+/** Kaydet ve gönder sonucu: vazgeçildi, yazılamadı, kaydedildi ama kopyalanamadı, hazır. */
+export interface SaveAndSendResult {
+  status: 'cancelled' | 'not-saved' | 'not-copied' | 'ready';
+  /** Kaydedilen dosyanın adı. */
+  name?: string;
+}
+
 interface ShareBridge {
-  /** Dosyayı panoya kopyalar ve WhatsApp'ı açar (bkz. electron/share.ts). */
-  whatsapp(name: string, data: Uint8Array, phone: string | null): Promise<boolean>;
+  /** Yer sorup kaydeder, dosyayı panoya kopyalar, WhatsApp'ı açar (bkz. electron/main.ts). */
+  saveAndSend(name: string, data: Uint8Array, phone: string | null): Promise<SaveAndSendResult>;
 }
 
 /** Telefonda ve tarayıcıda null. */

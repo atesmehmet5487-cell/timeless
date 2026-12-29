@@ -464,6 +464,12 @@ export function useStore() {
     [state.payments, state.overrides, state.today],
   );
 
+  /** Bir günün gelirleri (bugünse alınmamış eskiler dahil). */
+  const incomePlanFor = useCallback(
+    (date: ISODate) => dayPlan(state.incomes, state.overrides, date, state.today),
+    [state.incomes, state.overrides, state.today],
+  );
+
   /** Bir aralıktaki gelirler. */
   const incomeRangeFor = useCallback(
     (from: ISODate, to: ISODate) =>
@@ -526,6 +532,7 @@ export function useStore() {
     restoreIncome,
     purgeIncome,
     incomeRangeFor,
+    incomePlanFor,
     setOccurrenceStatus,
     clearOccurrenceStatus,
     saveContact,

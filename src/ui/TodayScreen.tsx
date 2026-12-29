@@ -1,12 +1,15 @@
 /**
- * Ana ekran: üstte ay takvimi, altında seçili günün ödemeleri.
- * Gecikmiş kalemler bugünün listesinde ayrı bir blokta, en üstte durur.
+ * Ana ekran: üstte ay takvimi, altında seçili günün gelirleri ve ödemeleri, ayrı
+ * listelerde. Gecikmiş kalemler bugünün listesinde ayrı bir blokta, üstte durur.
  */
 import * as D from '../domain/date';
-import { formatMoneyShort } from '../domain/money';
-import type { Currency, ISODate, Occurrence } from '../domain/types';
+import type { EntryKind } from '../domain/category';
+import type { DayPlan } from '../domain/schedule';
+import { totalsByCurrency } from '../domain/stats';
+import type { ISODate, Occurrence } from '../domain/types';
 import type { Store } from '../store';
 import { Button, EmptyState } from './components';
+import { TotalsBox } from './DateRange';
 import { MonthCalendar } from './MonthCalendar';
 
 export function TodayScreen({
@@ -23,16 +26,15 @@ export function TodayScreen({
   month: ISODate;
   onChangeDate: (date: ISODate) => void;
   onChangeMonth: (month: ISODate) => void;
-  onAdd: () => void;
-  row: (occurrence: Occurrence) => React.ReactNode;
+  onAdd: (kind: EntryKind) => void;
+  row: (occurrence: Occurrence, kind: EntryKind) => React.ReactNode;
 }) {
-  const plan = store.planFor(date);
+  const expenses = store.planFor(date);
+  const incomes = store.incomePlanFor(date);
+  const empty = [expenses, incomes].every((p) => p.items.length + p.overdue.length === 0);
   const isToday = date === store.today;
-  const monthOccurrences = store.rangeFor(
-    D.startOfMonth(month),
-    D.lastDayOfMonth(month),
-  );
-  const totals = Object.entries(plan.totals).filter(([, v]) => v > 0) as [Currency, number][];
+  const monthRange = [D.startOfMonth(month), D.lastDayOfMonth(month)] as const;
+  const monthOccurrences = [...store.incomeRangeFor(...monthRange), ...store.rangeFor(...monthRange)];
   /**
    * Göreli ifade yalnızca yakın günlerde anlamlı; uzaklarda
    * formatRelativeTR tam tarihi döndürüyor ve başlıkla tekrar ediyordu.
@@ -57,74 +59,85 @@ export function TodayScreen({
 
       {/* Sağ sütun: seçili günün listesi */}
       <div className="space-y-4">
-      {/* Seçili günün başlığı */}
-      <div className="flex items-end justify-between gap-3 px-1">
-        <div>
-          <h2 className="text-[17px] font-semibold leading-tight">
-            {D.formatLongTR(date, false)}
-          </h2>
-          <p className="mt-0.5 text-xs text-muted">
-            {D.weekdayNameTR(date)}
-            {relative && ` · ${relative}`}
-            {plan.items.length > 0 && ` · ${plan.items.length} ödeme`}
-          </p>
-        </div>
-        {totals.length > 0 && (
-          <p className="tnum shrink-0 text-right text-lg font-semibold">
-            {totals.map(([currency, value]) => (
-              <span key={currency} className="ml-2">
-                {formatMoneyShort(value, currency)}
-              </span>
-            ))}
-          </p>
-        )}
+      <div className="px-1">
+        <h2 className="text-[17px] font-semibold leading-tight">Gelir ve Ödeme Planı</h2>
+        <p className="mt-0.5 text-xs text-muted">
+          {D.formatLongTR(date, false)} · {D.weekdayNameTR(date)}
+          {relative && ` · ${relative}`}
+        </p>
       </div>
 
-      {/* Gecikmişler */}
-      {plan.overdue.length > 0 && (
-        <section>
-          <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-danger">
-            Gecikmeli · {plan.overdue.length}
-          </h3>
-          <div className="space-y-2">{plan.overdue.map(row)}</div>
-        </section>
-      )}
-
-      {/* Günün kalemleri */}
-      {plan.items.length > 0 ? (
-        <section className="space-y-2">
-          {plan.overdue.length > 0 && (
-            <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted">
-              Bu gün
-            </h3>
-          )}
-          {plan.items.map(row)}
-        </section>
-      ) : (
-        plan.overdue.length === 0 && (
-          <EmptyState
-            icon="🗓"
-            title={isToday ? 'Bugün ödeme yok' : 'Bu güne ödeme yok'}
-            hint={`${D.formatLongTR(date, false)} için kayıt ekleyebilirsin.`}
-            action={
-              <Button variant="primary" onClick={onAdd}>
-                + Bu güne ödeme ekle
+      {empty ? (
+        <EmptyState
+          icon="🗓"
+          title={isToday ? 'Bugün gelir ya da ödeme yok' : 'Bu güne gelir ya da ödeme yok'}
+          hint={`${D.formatLongTR(date, false)} için kayıt ekleyebilirsin.`}
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="income" onClick={() => onAdd('income')}>
+                + Gelir ekle
               </Button>
-            }
-          />
-        )
-      )}
-
-      {/* Dolu günlerde de hızlı ekleme */}
-      {plan.items.length + plan.overdue.length > 0 && (
-        <button
-          onClick={onAdd}
-          className="w-full rounded-card border border-dashed border-line py-3 text-sm font-medium text-muted transition hover:border-accent hover:text-accent"
-        >
-          + {D.formatShortTR(date)} için ödeme ekle
-        </button>
+              <Button variant="primary" onClick={() => onAdd('expense')}>
+                + Ödeme ekle
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <PlanLists incomes={incomes} expenses={expenses} row={row} />
       )}
       </div>
+    </div>
+  );
+}
+
+const LISTS = {
+  income: { title: 'Gelirler', word: 'gelir' },
+  expense: { title: 'Ödemeler', word: 'ödeme' },
+} as const;
+
+/** Gelirler ve ödemeler alt alta, her birinin kendi toplamıyla; boş olan gösterilmez. */
+export function PlanLists({
+  incomes,
+  expenses,
+  row,
+}: {
+  incomes: DayPlan;
+  expenses: DayPlan;
+  row: (occurrence: Occurrence, kind: EntryKind) => React.ReactNode;
+}) {
+  return (
+    <div className="space-y-6">
+      {([['income', incomes], ['expense', expenses]] as const).map(([kind, plan]) => {
+        const all = [...plan.overdue, ...plan.items];
+        if (all.length === 0) return null;
+        const { title, word } = LISTS[kind];
+        return (
+          <section key={kind} className="space-y-2">
+            <h3 className="px-1 text-sm font-semibold">
+              {title} ({all.length})
+            </h3>
+            {plan.overdue.length > 0 && (
+              <p className="px-1 text-xs font-semibold uppercase tracking-wide text-danger">
+                Gecikmeli · {plan.overdue.length}
+              </p>
+            )}
+            {plan.overdue.map((o) => row(o, kind))}
+            {plan.overdue.length > 0 && plan.items.length > 0 && (
+              <p className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                Bu gün
+              </p>
+            )}
+            {plan.items.map((o) => row(o, kind))}
+            <TotalsBox
+              label={`Toplam (${all.length} ${word})`}
+              totals={totalsByCurrency(all)}
+              split
+              income={kind === 'income'}
+            />
+          </section>
+        );
+      })}
     </div>
   );
 }

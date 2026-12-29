@@ -2,8 +2,8 @@
  * Kompakt ay takvimi — ana ekranın gezinme aracı.
  *
  * Amaç: "5 gün sonrasına kayıt gireceğim" derken aya bakıp o güne dokunmak,
- * altta o günün listesini açmak. Her günün altındaki nokta o gün ödeme
- * olduğunu, rengi de durumunu söyler.
+ * altta o günün listesini açmak. Her günün altındaki nokta o gün kayıt
+ * (gelir ya da ödeme) olduğunu, rengi de durumunu söyler.
  */
 import * as D from '../domain/date';
 import type { ISODate, Occurrence } from '../domain/types';
@@ -121,7 +121,7 @@ export function MonthCalendar({
               key={date}
               onClick={() => onSelect(date)}
               aria-current={isToday ? 'date' : undefined}
-              aria-label={`${D.formatLongTR(date)}${list.length > 0 ? `, ${list.length} ödeme` : ''}`}
+              aria-label={`${D.formatLongTR(date)}${list.length > 0 ? `, ${list.length} kayıt` : ''}`}
               className={`relative mx-auto grid h-10 w-10 place-items-center rounded-xl text-sm transition ${
                 isSelected
                   ? 'bg-accent font-semibold text-white'

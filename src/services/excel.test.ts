@@ -60,12 +60,12 @@ describe('günlük plan Excel çıktısı', () => {
   const doc = planToDoc(buildReport(plan, TODAY, 'Mehmet Ateş'));
 
   it('dosya adı günün tarihini taşır', () => {
-    expect(excelFileName(doc)).toBe('odeme-listesi-2026-09-15.xlsx');
+    expect(excelFileName(doc)).toBe('gelir-odeme-plani-2026-09-15.xlsx');
   });
 
   it('başlık, sütunlar ve kayıt içeride', async () => {
     const xml = await contentsOf(doc);
-    expect(xml).toContain('MEHMET ATEŞ · 15 EYLÜL 2026 ÖDEME PLANI');
+    expect(xml).toContain('MEHMET ATEŞ · 15 EYLÜL 2026 GELİR VE ÖDEME PLANI');
     expect(xml).toContain('KATEGORİ');
     expect(xml).toContain('Ziraat kart ödemesi');
     expect(xml).toContain('ÖDENECEK TOPLAM');

@@ -1,12 +1,11 @@
 /**
- * Belgeyi WhatsApp'a dosya olarak hazırlar: dosya panoya kopyalanır, WhatsApp
+ * Belgeyi WhatsApp'a dosya olarak hazırlar: kaydedilen dosya panoya kopyalanır, WhatsApp
  * açılır; kullanıcı sohbeti seçip Ctrl+V ile yapıştırır. Yazı eklenmez.
  *
  * WhatsApp dışarıdan dosya alan bir adres sunmuyor; Electron da panoya dosya
  * koyamıyor. Kopyalamayı bu yüzden Windows'un kendi komutu yapar.
  */
 import { execFile } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Dosya adı ekrandan gelir; klasör dışına yazılamasın. */
@@ -48,11 +47,4 @@ export function copyFile(file: string): Promise<void> {
       (error) => (error ? reject(error) : resolve()),
     );
   });
-}
-
-export async function copyDocument(folder: string, name: string, data: Uint8Array): Promise<void> {
-  mkdirSync(folder, { recursive: true });
-  const file = join(folder, safeFileName(name));
-  writeFileSync(file, data);
-  await copyFile(file);
 }

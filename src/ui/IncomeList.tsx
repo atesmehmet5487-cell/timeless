@@ -1,13 +1,12 @@
-/** Seçilen dönemin gelirleri, önceki dönemlerden alınmayanlar ve silinenler. */
+/** Önceki dönemlerden alınmayan ve silinen gelirler; günün gelirleri Takvim'dedir. */
 import * as D from '../domain/date';
 import { formatMoneyShort } from '../domain/money';
 import { describeRecurrence } from '../domain/recurrence';
 import { OVERDUE_LOOKBACK_DAYS } from '../domain/schedule';
-import { totalsByCurrency } from '../domain/stats';
 import type { Occurrence } from '../domain/types';
 import type { Store } from '../store';
 import { Button } from './components';
-import { TotalsBox, type Range } from './DateRange';
+import type { Range } from './DateRange';
 
 const GRID = 'space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0';
 
@@ -23,7 +22,6 @@ export function IncomeList({
   showLate: boolean;
   row: (occurrence: Occurrence) => React.ReactNode;
 }) {
-  const list = store.incomeRangeFor(range.from, range.to);
   const late = showLate
     ? store
         .incomeRangeFor(D.addDays(range.from, -OVERDUE_LOOKBACK_DAYS), D.addDays(range.from, -1))
@@ -39,19 +37,6 @@ export function IncomeList({
             Önceki dönemlerden alınmayan ({late.length})
           </h3>
           <div className={GRID}>{late.map(row)}</div>
-        </section>
-      )}
-
-      {list.length > 0 && (
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold text-muted">Bu dönemin gelirleri ({list.length})</h3>
-          <div className={GRID}>{list.map(row)}</div>
-          <TotalsBox
-            label={`Toplam (${list.length} gelir)`}
-            totals={totalsByCurrency(list)}
-            split
-            income
-          />
         </section>
       )}
 

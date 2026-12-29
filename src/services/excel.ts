@@ -6,10 +6,11 @@
  * toplanabilir ve kullanıcının yerel biçimiyle görünür.
  */
 import ExcelJS from 'exceljs';
-import type { CellTone, DocCell, DocTable } from '../domain/doc';
+import type { CellTone, DocCell, DocSection, DocTable } from '../domain/doc';
 import type { Currency } from '../domain/types';
 
 const HEADING_BG = 'FF92D050';
+const SECTION_BG = 'FFE2F0D9';
 const GRID = 'FF808080';
 
 const TONE_COLORS: Record<CellTone, string | undefined> = {
@@ -66,7 +67,8 @@ async function buildWorkbook(doc: DocTable): Promise<ArrayBuffer> {
 
   const sheet = workbook.addWorksheet('Timeless', {
     pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1 },
-    views: [{ state: 'frozen', ySplit: 2 }],
+    // Birden çok tabloda sütun başlıkları tekrarlanır; yalnızca şerit sabit kalır
+    views: [{ state: 'frozen', ySplit: doc.more?.length || doc.title ? 1 : 2 }],
   });
 
   sheet.columns = doc.columns.map((column, index) => ({
@@ -84,7 +86,31 @@ async function buildWorkbook(doc: DocTable): Promise<ArrayBuffer> {
   headingCell.border = allBorders;
   headingRow.height = 24;
 
-  // 2. satır: sütun başlıkları
+  [doc, ...(doc.more ?? [])].forEach((section, index) => {
+    if (index > 0) sheet.addRow([]);
+    addSection(sheet, section);
+  });
+
+  sheet.addRow([]);
+  const footerRow = sheet.addRow([doc.footer]);
+  footerRow.getCell(1).font = { size: 9, color: { argb: GRID } };
+
+  return workbook.xlsx.writeBuffer();
+}
+
+/** Bir tablo: (varsa) adı, sütun başlıkları, satırlar ve toplamlar. */
+function addSection(sheet: ExcelJS.Worksheet, doc: DocSection): void {
+  if (doc.title) {
+    const titleRow = sheet.addRow([doc.title]);
+    sheet.mergeCells(titleRow.number, 1, titleRow.number, doc.columns.length);
+    const cell = titleRow.getCell(1);
+    cell.font = { bold: true, size: 11 };
+    cell.alignment = { horizontal: 'left', vertical: 'middle' };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SECTION_BG } };
+    cell.border = allBorders;
+    titleRow.height = 20;
+  }
+
   const headerRow = sheet.addRow(doc.columns.map((column) => column.label));
   headerRow.eachCell((cell, index) => {
     cell.font = { bold: true, size: 10 };
@@ -129,12 +155,6 @@ async function buildWorkbook(doc: DocTable): Promise<ArrayBuffer> {
     valueCell.border = allBorders;
     valueCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: HEADING_BG } };
   }
-
-  sheet.addRow([]);
-  const footerRow = sheet.addRow([doc.footer]);
-  footerRow.getCell(1).font = { size: 9, color: { argb: GRID } };
-
-  return workbook.xlsx.writeBuffer();
 }
 
 /** Excel dosyasını Blob olarak üretir. */

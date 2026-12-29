@@ -1,14 +1,16 @@
 /**
  * "Bu listeyi şuna yolla" paneli.
- * Günlük / haftalık / aylık dönem seçilir, kişi seçilir, PDF veya Excel gönderilir.
+ * Günlük / haftalık / aylık dönem seçilir, kişi seçilir; Excel ya da PDF önce
+ * kaydedilir, sonra WhatsApp'a gider.
  */
 import { useState } from 'react';
+import type { EntryKind } from '../domain/category';
 import { formatMoneyShort } from '../domain/money';
 import { planToDoc } from '../domain/doc';
-import { buildReport, buildPeriodReport } from '../domain/report';
+import { buildReport, buildPeriodReport, type ReportData } from '../domain/report';
 import { periodRange } from '../domain/stats';
 import type { Contact, Currency, ISODate } from '../domain/types';
-import { previewExcel, saveDocument, shareDocument } from '../services/share';
+import { saveAndSendDocument, type DocumentKind } from '../services/share';
 import { platformKind } from '../services/platform';
 import type { Store } from '../store';
 import { Button, Field, inputClass, Sheet } from './components';
@@ -44,28 +46,35 @@ export function ShareSheet({
 
   if (!open) return null;
 
-  const plan = store.planFor(targetDate);
   const range = periodKind !== 'day' ? periodRange(periodKind, targetDate) : null;
 
-  const report =
-    periodKind === 'day'
-      ? buildReport(plan, store.today, store.settings.documentOwner, store.settings)
-      : buildPeriodReport(
-          store.payments,
+  const report = (kind: EntryKind) => {
+    const { documentOwner } = store.settings;
+    const income = kind === 'income';
+    return range
+      ? buildPeriodReport(
+          income ? store.incomes : store.payments,
           store.overrides,
-          range!.from,
-          range!.to,
-          range!.label,
+          range.from,
+          range.to,
+          range.label,
           store.today,
-          store.settings.documentOwner,
+          documentOwner,
           store.settings,
+          kind,
+        )
+      : buildReport(
+          income ? store.incomePlanFor(targetDate) : store.planFor(targetDate),
+          store.today,
+          documentOwner,
+          store.settings,
+          kind,
         );
-  const doc = planToDoc(report);
+  };
+  const income = report('income');
+  const expense = report('expense');
+  const doc = planToDoc(expense, income);
   const contact = store.contacts.find((c) => c.id === contactId);
-  const totals = Object.entries(
-    periodKind === 'day' ? plan.totals : report.totals,
-  ).filter(([, v]) => v > 0) as [Currency, number][];
-  const count = report.rows.length;
   const onAndroid = platformKind() === 'android';
 
   const PERIOD_OPTIONS: { kind: PeriodKind; label: string }[] = [
@@ -83,12 +92,12 @@ export function ShareSheet({
 
   const periodHeading = range ? range.label : targetDate;
 
-  const run = async (action: () => Promise<{ message: string }>, close = true) => {
+  const send = async (kind: DocumentKind) => {
     setBusy(true);
     try {
-      const result = await action();
+      const result = await saveAndSendDocument(kind, doc, contact);
       onResult(result.message);
-      if (close) onClose();
+      if (!result.cancelled) onClose();
     } catch (error) {
       onResult(error instanceof Error ? error.message : 'Gönderilemedi');
     } finally {
@@ -97,7 +106,7 @@ export function ShareSheet({
   };
 
   return (
-    <Sheet open title="Listeyi gönder" onClose={onClose}>
+    <Sheet open title="Gelir ve ödeme planı" onClose={onClose}>
       {/* Dönem seçici */}
       <div className="mb-4 flex gap-1 rounded-xl bg-surface-2 p-1">
         {PERIOD_OPTIONS.map(({ kind, label }) => (
@@ -130,36 +139,17 @@ export function ShareSheet({
           className="px-3 py-2 text-center text-xs font-bold text-black"
           style={{ backgroundColor: '#92d050' }}
         >
-          {report.heading}
+          {doc.heading}
         </p>
-        <div className="bg-surface-2 px-3 py-2">
-          <p className="text-xs text-muted">
-            {count > 0
-              ? `${count} satır · ${periodHeading}`
-              : periodKind === 'day'
-                ? 'Bu güne ait ödeme yok'
-                : 'Bu döneme ait ödeme yok'}
-            {totals.map(([currency, value]) => (
-              <span key={currency} className="tnum">
-                {' '}
-                · {formatMoneyShort(value, currency)}
-              </span>
-            ))}
-          </p>
-          <ul className="mt-1.5 max-h-28 space-y-0.5 overflow-y-auto text-[11px] text-ink-soft">
-            {report.rows.slice(0, 8).map((row) => (
-              <li key={`${row.no}-${row.title}`} className="flex justify-between gap-2">
-                <span className="truncate">
-                  {row.dateText} · {row.title}
-                  {row.note && <span className="text-muted"> — {row.note}</span>}
-                </span>
-                <span className="tnum shrink-0">
-                  {row.amount === null ? '—' : formatMoneyShort(row.amount, row.currency)}
-                </span>
-              </li>
-            ))}
-            {report.rows.length > 8 && <li>… {report.rows.length - 8} satır daha</li>}
-          </ul>
+        <div className="space-y-3 bg-surface-2 px-3 py-2">
+          <p className="text-xs text-muted">{periodHeading}</p>
+          {income.rows.length + expense.rows.length === 0 && (
+            <p className="text-xs text-muted">
+              {periodKind === 'day' ? 'Bu güne' : 'Bu döneme'} ait gelir ya da ödeme yok
+            </p>
+          )}
+          <Preview title="Gelirler" left="alınacak" report={income} />
+          <Preview title="Ödemeler" left="ödenecek" report={expense} />
         </div>
       </div>
 
@@ -170,41 +160,77 @@ export function ShareSheet({
         onManage={onManageContacts}
       />
 
-      <div className="mt-5 space-y-2">
-        <Button
-          variant="primary"
-          size="lg"
-          full
-          disabled={busy}
-          onClick={() => run(() => shareDocument('pdf', doc, contact))}
-        >
-          📄 PDF gönder
-        </Button>
-        <Button
-          variant="primary"
-          size="lg"
-          full
-          disabled={busy}
-          onClick={() => run(() => shareDocument('excel', doc, contact))}
-        >
-          📊 Excel gönder
-        </Button>
-        <div className="flex gap-2">
-          <Button size="md" full disabled={busy} onClick={() => run(() => previewExcel(doc), false)}>
-            👁 Excel önizle
-          </Button>
-          <Button size="md" full disabled={busy} onClick={() => run(() => saveDocument('pdf', doc), false)}>
-            💾 PDF kaydet
-          </Button>
-        </div>
-      </div>
+      <SendButtons busy={busy} onSend={(kind) => void send(kind)} />
 
       <p className="mt-3 text-center text-[11px] leading-relaxed text-muted">
         {onAndroid
-          ? 'Dosya Belgeler klasörüne kaydedilir ve paylaş menüsünden WhatsApp’a gider.'
-          : 'Dosya kopyalanır ve WhatsApp açılır: kişiyi seç, Ctrl+V yap, gönder. Yazı eklenmez.'}
+          ? 'Dosya önce Belgeler klasörüne kaydedilir, sonra paylaş menüsünden WhatsApp’a gider.'
+          : 'Dosya önce kaydedilir, sonra WhatsApp açılır: kişiyi seç, Ctrl+V yap, gönder. Yazı eklenmez.'}
       </p>
     </Sheet>
+  );
+}
+
+/** Belgedeki tablolardan birinin kısa görünümü; boşsa çizilmez. */
+function Preview({
+  title,
+  left,
+  report,
+}: {
+  title: string;
+  /** Toplamın önündeki sözcük: yalnızca bekleyenler toplanır. */
+  left: string;
+  report: ReportData;
+}) {
+  const { rows } = report;
+  if (rows.length === 0) return null;
+  const totals = Object.entries(report.totals).filter(([, v]) => v > 0) as [Currency, number][];
+  return (
+    <div>
+      <p className="flex justify-between gap-2 text-xs font-semibold">
+        <span>
+          {title} ({rows.length})
+        </span>
+        <span className="tnum">
+          {totals.length > 0 && `${left} `}
+          {totals.map(([currency, value]) => formatMoneyShort(value, currency)).join(' · ')}
+        </span>
+      </p>
+      <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto text-[11px] text-ink-soft">
+        {rows.slice(0, 8).map((row, index) => (
+          <li key={index} className="flex justify-between gap-2">
+            <span className="truncate">
+              {row.dateText} · {row.title}
+              {row.note && <span className="text-muted"> — {row.note}</span>}
+            </span>
+            <span className="tnum shrink-0">
+              {row.amount === null ? '—' : formatMoneyShort(row.amount, row.currency)}
+            </span>
+          </li>
+        ))}
+        {rows.length > 8 && <li>… {rows.length - 8} satır daha</li>}
+      </ul>
+    </div>
+  );
+}
+
+/** Önce kaydeden, sonra WhatsApp'a gönderen iki düğme. */
+export function SendButtons({
+  busy,
+  onSend,
+}: {
+  busy: boolean;
+  onSend: (kind: DocumentKind) => void;
+}) {
+  return (
+    <div className="mt-5 space-y-2">
+      <Button variant="primary" size="lg" full disabled={busy} onClick={() => onSend('excel')}>
+        📊 Excel kaydet ve gönder
+      </Button>
+      <Button variant="primary" size="lg" full disabled={busy} onClick={() => onSend('pdf')}>
+        📄 PDF kaydet ve gönder
+      </Button>
+    </div>
   );
 }
 

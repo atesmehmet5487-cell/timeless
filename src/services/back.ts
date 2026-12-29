@@ -2,10 +2,9 @@
  * Android geri tuşu.
  *
  * Açık katmanlar (paneller, sekmeler) kendi geri işlevini yığına koyar; tuş
- * en üsttekini çalıştırır. Yığın boşsa uygulamadan çıkılır.
+ * en üsttekini çalıştırır. Yığın boşsa uygulamadan çıkılır (bkz. MainActivity.java).
  */
 import { useEffect, useRef } from 'react';
-import { platformKind } from './platform';
 
 const stack: { run: () => void }[] = [];
 
@@ -35,20 +34,14 @@ export function useBack(active: boolean, onBack: () => void): void {
   useEffect(() => (active ? pushBack(() => latest.current()) : undefined), [active]);
 }
 
-/** Tuşu dinlemeye başlar; yalnızca Android'de etkilidir. */
+/**
+ * Android kabuğu geri tuşunda bu işlevi çağırır; false dönerse ya da işlev hiç
+ * yoksa uygulamayı kapatır.
+ */
 export function listenBackButton(): () => void {
-  if (platformKind() !== 'android') return () => undefined;
-  let stopped = false;
-  let remove: (() => void) | undefined;
-  void import('@capacitor/app').then(async ({ App }) => {
-    const handle = await App.addListener('backButton', () => {
-      if (!goBack()) void App.exitApp();
-    });
-    remove = () => void handle.remove();
-    if (stopped) remove();
-  });
+  const target = window as unknown as { timelessBack?: () => boolean };
+  target.timelessBack = goBack;
   return () => {
-    stopped = true;
-    remove?.();
+    delete target.timelessBack;
   };
 }

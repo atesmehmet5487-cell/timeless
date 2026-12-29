@@ -3,7 +3,9 @@
  *
  * Uygulama PIN'inden bağımsız bir kasa şifresi vardır. Kayıtlar AES-256-GCM
  * ile şifrelenir; diske ve buluta yalnızca şifreli metin yazılır. Kasa şifresi
- * hiçbir yerde saklanmaz, bu yüzden unutulursa içerik geri getirilemez.
+ * hiçbir yerde saklanmaz. Unutulursa içerik ancak mail ile kurtarma önceden
+ * açıldıysa geri gelir: o zaman kasa anahtarı ayrıca hesabın bulut alanında
+ * durur (bkz. recovery.ts).
  *
  * Kayıtları rastgele bir kasa anahtarı şifreler; kasa şifresi yalnızca o
  * anahtarı sarar. Böylece şifre değişince kayıtları yeniden yazmak gerekmez.
@@ -25,6 +27,8 @@ export interface VaultMeta {
   /** Kasa şifresiyle sarılmış anahtar. */
   key: Sealed;
   updatedAt: string;
+  /** Mail ile kurtarma bu bulut hesabı için açık. */
+  recoveryUid?: string;
 }
 
 /** Depoda duran kayıt; silinince içeriği boşaltılır, damgası kalır. */
@@ -157,7 +161,31 @@ export async function changeVaultPassword(
   newPassword: string,
 ): Promise<VaultMeta | null> {
   const raw = await unwrap(meta, oldPassword);
-  return raw && wrap(meta.id, raw, newPassword);
+  return raw && { ...(await wrap(meta.id, raw, newPassword)), ...recoveryOf(meta) };
+}
+
+/** Şifre değişse de kasa anahtarı aynıdır; kurtarma açık kalır. */
+function recoveryOf({ recoveryUid }: VaultMeta): Pick<VaultMeta, 'recoveryUid'> {
+  return recoveryUid ? { recoveryUid } : {};
+}
+
+/** Mail ile kurtarma için saklanacak kasa anahtarı; şifre yanlışsa null. */
+export async function exportVaultKey(meta: VaultMeta, password: string): Promise<string | null> {
+  const raw = await unwrap(meta, password);
+  return raw && toBase64(raw);
+}
+
+/** Saklanan anahtarla kasaya yeni şifre verir. Kayıtlar olduğu gibi kalır. */
+export async function recoverVault(
+  meta: VaultMeta,
+  exportedKey: string,
+  newPassword: string,
+): Promise<{ meta: VaultMeta; key: CryptoKey }> {
+  const raw = fromBase64(exportedKey);
+  return {
+    meta: { ...(await wrap(meta.id, raw, newPassword)), ...recoveryOf(meta) },
+    key: await importVaultKey(raw),
+  };
 }
 
 export async function sealSecret(

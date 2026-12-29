@@ -8,7 +8,7 @@ import * as D from './date';
 import { describeRecurrence } from './recurrence';
 import { buildOccurrences } from './schedule';
 import type { DayPlan } from './schedule';
-import { categoryLabel, type CategorySettings } from './category';
+import { categoryLabel, type CategorySettings, type EntryKind } from './category';
 import type { Currency, ISODate, Occurrence, Override, Payment } from './types';
 
 export interface ReportRow {
@@ -58,12 +58,13 @@ export const REPORT_COLUMNS_NO_IBAN = [
   'DURUM',
 ] as const;
 
-function statusText(o: Occurrence, todayISO: ISODate): string {
-  if (o.status === 'paid') return 'ÖDENDİ';
+function statusText(o: Occurrence, todayISO: ISODate, kind: EntryKind): string {
+  const income = kind === 'income';
+  if (o.status === 'paid') return income ? 'ALINDI' : 'ÖDENDİ';
   if (o.status === 'skipped') return 'ATLANDI';
   if (o.overdue) return `${D.diffDays(o.date, todayISO)} GÜN GECİKTİ`;
   if (o.status === 'deferred') return 'ERTELENDİ';
-  return 'ÖDENMEDİ';
+  return income ? 'ALINMADI' : 'ÖDENMEDİ';
 }
 
 function toRow(
@@ -71,6 +72,7 @@ function toRow(
   index: number,
   todayISO: ISODate,
   categories: CategorySettings,
+  kind: EntryKind,
 ): ReportRow {
   return {
     no: o.payment.no ?? index + 1,
@@ -84,18 +86,18 @@ function toRow(
     recurrence: describeRecurrence(o.payment),
     amount: typeof o.payment.amount === 'number' ? o.payment.amount : null,
     currency: o.payment.currency,
-    status: statusText(o, todayISO),
+    status: statusText(o, todayISO, kind),
     overdue: o.overdue,
     paid: o.status === 'paid',
   };
 }
 
 /**
- * Başlık metni: "MEHMET ATEŞ · 12 EYLÜL 2026 ÖDEME PLANI"
+ * Başlık metni: "MEHMET ATEŞ · 12 EYLÜL 2026 GELİR VE ÖDEME PLANI"
  * Ayarlarda isim girilmemişse yalnızca tarih kısmı yazılır.
  */
 export function reportHeading(date: ISODate, owner?: string): string {
-  const datePart = `${D.formatLongTR(date, false)} ÖDEME PLANI`.toLocaleUpperCase('tr');
+  const datePart = `${D.formatLongTR(date, false)} GELİR VE ÖDEME PLANI`.toLocaleUpperCase('tr');
   const name = owner?.trim();
   return name ? `${name.toLocaleUpperCase('tr')} · ${datePart}` : datePart;
 }
@@ -106,9 +108,10 @@ export function buildReport(
   todayISO: ISODate,
   owner?: string,
   categories: CategorySettings = {},
+  kind: EntryKind = 'expense',
 ): ReportData {
   const all = [...plan.overdue, ...plan.items];
-  const rows = all.map((o, i) => toRow(o, i, todayISO, categories));
+  const rows = all.map((o, i) => toRow(o, i, todayISO, categories, kind));
   return {
     heading: reportHeading(plan.date, owner),
     date: plan.date,
@@ -121,7 +124,7 @@ export function buildReport(
   };
 }
 
-/** Haftalık/aylık/yıllık dönem için detaylı ödeme listesi. */
+/** Haftalık/aylık/yıllık dönem için detaylı liste; gelirlerle de çağrılır. */
 export function buildPeriodReport(
   payments: Payment[],
   overrides: Override[],
@@ -131,12 +134,13 @@ export function buildPeriodReport(
   todayISO: ISODate,
   owner?: string,
   categories: CategorySettings = {},
+  kind: EntryKind = 'expense',
 ): ReportData {
   const occurrences = buildOccurrences(payments, overrides, from, to, todayISO)
     .filter((o) => o.status !== 'skipped')
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const rows = occurrences.map((o, i) => toRow(o, i, todayISO, categories));
+  const rows = occurrences.map((o, i) => toRow(o, i, todayISO, categories, kind));
 
   const totals: Record<Currency, number> = {} as Record<Currency, number>;
   for (const o of occurrences) {
@@ -146,7 +150,7 @@ export function buildPeriodReport(
     totals[cur] = (totals[cur] ?? 0) + amt;
   }
 
-  const periodPart = `${periodLabel} ÖDEME LİSTESİ`.toLocaleUpperCase('tr');
+  const periodPart = `${periodLabel} GELİR VE ÖDEME PLANI`.toLocaleUpperCase('tr');
   const name = owner?.trim();
   const heading = name ? `${name.toLocaleUpperCase('tr')} · ${periodPart}` : periodPart;
 
