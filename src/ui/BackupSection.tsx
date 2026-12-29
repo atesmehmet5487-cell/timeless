@@ -10,6 +10,7 @@ import {
   exportBackup,
   readBackupFile,
   restoreBackup,
+  summarize,
   type BackupSummary,
 } from '../services/backup';
 import type { BackupData } from '../services/repo';
@@ -37,7 +38,7 @@ export function BackupSection({
     try {
       const summary = await exportBackup(store.repo);
       await store.saveSettings({ ...store.settings, lastBackupAt: new Date().toISOString() });
-      onResult(`Yedek indirildi — ${summary.payments} kayıt`);
+      onResult(`Yedek indirildi — ${summary.payments + summary.incomes} kayıt`);
     } catch (error) {
       onResult(error instanceof Error ? error.message : 'Yedek alınamadı');
     } finally {
@@ -49,16 +50,7 @@ export function BackupSection({
     if (!file) return;
     try {
       const data = await readBackupFile(file);
-      const { payments, overrides, contacts, exportedAt } = data;
-      setPending({
-        data,
-        summary: {
-          payments: payments.length,
-          overrides: overrides.length,
-          contacts: contacts.length,
-          exportedAt,
-        },
-      });
+      setPending({ data, summary: summarize(data) });
     } catch (error) {
       onResult(error instanceof Error ? error.message : 'Dosya okunamadı');
     }
@@ -77,8 +69,8 @@ export function BackupSection({
           : '';
       onResult(
         (mode === 'replace'
-          ? `Geri yüklendi — ${summary.payments} kayıt.`
-          : `Birleştirildi — ${summary.payments} kayıt işlendi.`) + vaultNote,
+          ? `Geri yüklendi — ${summary.payments + summary.incomes} kayıt.`
+          : `Birleştirildi — ${summary.payments + summary.incomes} kayıt işlendi.`) + vaultNote,
       );
     } catch (error) {
       onResult(error instanceof Error ? error.message : 'Geri yüklenemedi');
@@ -131,7 +123,7 @@ export function BackupSection({
         <div className="mt-4 rounded-xl border border-warn/40 bg-warn-soft p-3">
           <p className="text-sm font-medium">Yedek dosyası okundu</p>
           <p className="mt-1 text-xs text-ink-soft">
-            {pending.summary.payments} ödeme · {pending.summary.overrides} işaret ·{' '}
+            {pending.summary.payments} ödeme · {pending.summary.incomes} gelir · {pending.summary.overrides} işaret ·{' '}
             {pending.summary.contacts} kişi
             <br />
             Yedek tarihi:{' '}

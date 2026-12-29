@@ -9,7 +9,8 @@
 import * as D from './date';
 import { formatMoney } from './money';
 import type { ReportData } from './report';
-import type { PeriodStats } from './stats';
+import type { EntryKind } from './category';
+import type { CashflowStats, CategoryStat, PeriodStats } from './stats';
 import type { Currency } from './types';
 
 export type CellAlign = 'left' | 'center' | 'right';
@@ -121,19 +122,49 @@ export function planToDoc(report: ReportData): DocTable {
 /* ------------------------------------------------------------------ */
 
 /** "MEHMET ATEŞ · EYLÜL 2026 GİDER TABLOSU" */
-export function statsHeading(stats: PeriodStats, owner?: string): string {
-  const base = `${stats.label} GİDER TABLOSU`.toLocaleUpperCase('tr');
+export function statsHeading(
+  stats: { label: string },
+  owner?: string,
+  table = 'GİDER TABLOSU',
+): string {
+  const base = `${stats.label} ${table}`.toLocaleUpperCase('tr');
   const name = owner?.trim();
   return name ? `${name.toLocaleUpperCase('tr')} · ${base}` : base;
 }
 
-export function statsToDoc(stats: PeriodStats, owner: string | undefined, todayISO: string): DocTable {
+/** Gelir ve gider tablolarında değişen sözcükler. */
+const WORDS = {
+  expense: {
+    table: 'GİDER TABLOSU',
+    file: 'gider-tablosu',
+    count: 'ÖDEME SAYISI',
+    done: 'ÖDENEN',
+    left: 'KALAN',
+    empty: 'Bu dönemde ödeme yok.',
+  },
+  income: {
+    table: 'GELİR TABLOSU',
+    file: 'gelir-tablosu',
+    count: 'GELİR SAYISI',
+    done: 'ALINAN',
+    left: 'BEKLENEN',
+    empty: 'Bu dönemde gelir yok.',
+  },
+} as const;
+
+export function statsToDoc(
+  stats: PeriodStats,
+  owner: string | undefined,
+  todayISO: string,
+  kind: EntryKind = 'expense',
+): DocTable {
+  const words = WORDS[kind];
   const columns: DocColumn[] = [
     { label: 'KATEGORİ', align: 'left', width: '*', excelWidth: 28 },
-    { label: 'ÖDEME SAYISI', align: 'center', width: 86, excelWidth: 15 },
+    { label: words.count, align: 'center', width: 86, excelWidth: 15 },
     { label: 'TOPLAM', align: 'right', width: 96, excelWidth: 17 },
-    { label: 'ÖDENEN', align: 'right', width: 96, excelWidth: 17 },
-    { label: 'KALAN', align: 'right', width: 96, excelWidth: 17 },
+    { label: words.done, align: 'right', width: 96, excelWidth: 17 },
+    { label: words.left, align: 'right', width: 96, excelWidth: 17 },
     { label: 'PAY', align: 'center', width: 62, excelWidth: 10 },
   ];
 
@@ -158,13 +189,13 @@ export function statsToDoc(stats: PeriodStats, owner: string | undefined, todayI
       currency: stats.currency,
     },
     {
-      label: 'ÖDENEN',
+      label: words.done,
       value: formatMoney(stats.paid, stats.currency),
       number: stats.paid,
       currency: stats.currency,
     },
     {
-      label: 'KALAN',
+      label: words.left,
       value: formatMoney(stats.pending, stats.currency),
       number: stats.pending,
       currency: stats.currency,
@@ -181,12 +212,69 @@ export function statsToDoc(stats: PeriodStats, owner: string | undefined, todayI
   }
 
   return {
-    heading: statsHeading(stats, owner),
-    fileStem: `gider-tablosu-${stats.from}_${stats.to}`,
+    heading: statsHeading(stats, owner, words.table),
+    fileStem: `${words.file}-${stats.from}_${stats.to}`,
     columns,
     rows,
     totals,
     footer: `${D.formatShortTR(todayISO)} tarihinde Timeless ile hazırlandı · ${stats.from} – ${stats.to}`,
-    emptyNote: 'Bu dönemde ödeme yok.',
+    emptyNote: words.empty,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Gelir-gider özeti                                                   */
+/* ------------------------------------------------------------------ */
+
+export function cashflowToDoc(
+  stats: CashflowStats,
+  owner: string | undefined,
+  todayISO: string,
+): DocTable {
+  const { income, expense, currency } = stats;
+  const columns: DocColumn[] = [
+    { label: 'TÜR', align: 'center', width: 52, excelWidth: 10 },
+    { label: 'KATEGORİ', align: 'left', width: '*', excelWidth: 28 },
+    { label: 'ADET', align: 'center', width: 42, excelWidth: 8 },
+    { label: 'TOPLAM', align: 'right', width: 96, excelWidth: 18 },
+    { label: 'GERÇEKLEŞEN', align: 'right', width: 96, excelWidth: 34 },
+    { label: 'BEKLEYEN', align: 'right', width: 96, excelWidth: 18 },
+  ];
+
+  const rows = (type: string, list: CategoryStat[]) =>
+    list.map((item): DocCell[] => [
+      { text: type, align: 'center' },
+      { text: item.label, align: 'left', bold: true },
+      { text: String(item.count), align: 'center', number: item.count },
+      { ...money(item.total, currency), bold: true },
+      { ...money(item.paid, currency), tone: item.paid > 0 ? 'paid' : 'muted' },
+      { ...money(item.pending, currency), tone: item.pending > 0 ? 'normal' : 'muted' },
+    ]);
+
+  const total = (label: string, number: number, unit = currency) => ({
+    label,
+    value: formatMoney(number, unit),
+    number,
+    currency: unit,
+  });
+
+  return {
+    heading: statsHeading(stats, owner, 'GELİR GİDER ÖZETİ'),
+    fileStem: `gelir-gider-${stats.from}_${stats.to}`,
+    columns,
+    rows: [...rows('Gelir', income.byCategory), ...rows('Gider', expense.byCategory)],
+    totals: [
+      total('ALINAN GELİR', income.paid),
+      total('ÖDENEN GİDER', expense.paid),
+      total('NET (GERÇEKLEŞEN)', stats.netActual),
+      total('BEKLENEN GELİR', income.pending),
+      total('KALAN GİDER', expense.pending),
+      total('NET (BEKLENENLER DAHİL)', stats.netExpected),
+      // Başka para birimleri net hesabına girmez ama belgede kaybolmaz
+      ...income.otherCurrencies.map((o) => total(`DİĞER GELİR (${o.currency})`, o.total, o.currency)),
+      ...expense.otherCurrencies.map((o) => total(`DİĞER GİDER (${o.currency})`, o.total, o.currency)),
+    ],
+    footer: `${D.formatShortTR(todayISO)} tarihinde Timeless ile hazırlandı · ${stats.from} – ${stats.to}`,
+    emptyNote: 'Bu dönemde gelir ya da ödeme yok.',
   };
 }

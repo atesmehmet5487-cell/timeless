@@ -24,6 +24,8 @@ export type UndoEntry =
       kind: 'payment';
       label: string;
       paymentId: string;
+      /** Kayıt gelir listesindeyse true. */
+      income?: boolean;
       before: Payment;
       after: string;
       /** Kaydın satırı ekrandan kalktı mı (silme, arşivleme)? */
@@ -34,6 +36,8 @@ export type UndoEntry =
 export interface UndoRepository {
   getPayment(id: string): Promise<Payment | undefined>;
   savePayment(payment: Payment): Promise<void>;
+  getIncome(id: string): Promise<Payment | undefined>;
+  saveIncome(income: Payment): Promise<void>;
   listOverrides(): Promise<Override[]>;
   saveOverride(override: Override): Promise<void>;
   deleteOverride(id: string): Promise<void>;
@@ -74,10 +78,13 @@ export async function findOverride(
 /** Geri alır; kayıt bu arada değiştiyse dokunmadan false döner. */
 export async function applyUndo(repo: UndoRepository, entry: UndoEntry): Promise<boolean> {
   if (entry.kind === 'payment') {
-    const current = await repo.getPayment(entry.paymentId);
+    const current = await (entry.income
+      ? repo.getIncome(entry.paymentId)
+      : repo.getPayment(entry.paymentId));
     if (!current || paymentStamp(current) !== entry.after) return false;
     // Sıra numarası işlemden sonra verilmiş olabilir; o korunur
-    await repo.savePayment({ ...entry.before, no: current.no ?? entry.before.no });
+    const restored = { ...entry.before, no: current.no ?? entry.before.no };
+    await (entry.income ? repo.saveIncome(restored) : repo.savePayment(restored));
     return true;
   }
   const current = await findOverride(repo, entry.paymentId, entry.originalDate);

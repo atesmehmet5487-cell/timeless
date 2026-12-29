@@ -31,6 +31,7 @@ function fakeRepo(seed?: Partial<BackupData>): Repository & { data: BackupData }
     version: 1,
     exportedAt: '2026-09-12T10:00:00.000Z',
     payments: seed?.payments ?? [],
+    incomes: seed?.incomes,
     overrides: seed?.overrides ?? [],
     contacts: seed?.contacts ?? [],
     settings: seed?.settings ?? DEFAULT_SETTINGS,
@@ -39,6 +40,10 @@ function fakeRepo(seed?: Partial<BackupData>): Repository & { data: BackupData }
     data,
     exportAll: async () => data,
     listPayments: async () => data.payments,
+    listIncomes: async () => data.incomes ?? [],
+    saveIncome: async (i: Payment) => {
+      data.incomes = [...(data.incomes ?? []), i];
+    },
     listOverrides: async () => data.overrides,
     listContacts: async () => data.contacts,
     savePayment: async (p: Payment) => {
@@ -122,5 +127,17 @@ describe('migrateLocalToCloud', () => {
 
     expect(second.payments).toBe(0);
     expect(cloud.data.payments).toHaveLength(1);
+  });
+
+  it('cihazda yalnızca gelir varsa da taşır, ikinci girişte kopyalamaz', async () => {
+    const local = fakeRepo({
+      incomes: [payment('g', 'kira geliri')],
+      settings: { ...DEFAULT_SETTINGS, documentOwner: 'cihaz' },
+    });
+    const cloud = fakeRepo();
+    expect(await migrateLocalToCloud(local, cloud)).toMatchObject({ moved: true, incomes: 1 });
+    expect(cloud.data.settings.documentOwner).toBe('cihaz');
+    expect((await migrateLocalToCloud(local, cloud)).incomes).toBe(0);
+    expect(cloud.data.incomes).toHaveLength(1);
   });
 });

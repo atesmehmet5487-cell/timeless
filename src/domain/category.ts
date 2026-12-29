@@ -19,7 +19,27 @@ export const BUILTIN_CATEGORIES = [
   'diger',
 ] as const;
 
-export type BuiltinCategory = (typeof BUILTIN_CATEGORIES)[number];
+/**
+ * Gelir kategorileri. Gider kategorileriyle aynı ayar alanlarında durur (bulut
+ * eşitlemesi değişmesin); türü kimliğin "gelir-" öneki belirler.
+ */
+export const INCOME_CATEGORIES = [
+  'gelir-maas',
+  'gelir-kira',
+  'gelir-tahsilat',
+  'gelir-diger',
+] as const;
+
+export type BuiltinCategory =
+  | (typeof BUILTIN_CATEGORIES)[number]
+  | (typeof INCOME_CATEGORIES)[number];
+
+/** Kayıt gelir mi, gider (ödeme) mi? */
+export type EntryKind = 'expense' | 'income';
+
+export function categoryKind(id: string): EntryKind {
+  return id.startsWith('gelir-') ? 'income' : 'expense';
+}
 
 /** Yerleşik ya da kullanıcının eklediği kategori kimliği. */
 export type Category = BuiltinCategory | (string & {});
@@ -35,6 +55,10 @@ export const BUILTIN_CATEGORY_LABELS: Record<BuiltinCategory, string> = {
   taksit: 'Taksit',
   kredi: 'Kredi',
   diger: 'Diğer',
+  'gelir-maas': 'Maaş',
+  'gelir-kira': 'Kira Geliri',
+  'gelir-tahsilat': 'Müşteri Tahsilatı',
+  'gelir-diger': 'Diğer Gelirler',
 };
 
 export interface CustomCategory {
@@ -44,7 +68,7 @@ export interface CustomCategory {
 }
 
 /** Kullanıcının yazdığı addan kimlik üretir. */
-export function makeCategoryId(label: string): string {
+export function makeCategoryId(label: string, kind: EntryKind = 'expense'): string {
   const slug = label
     .toLocaleLowerCase('tr')
     .replace(/ı/g, 'i')
@@ -56,11 +80,12 @@ export function makeCategoryId(label: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 24);
-  return `ozel-${slug || 'kategori'}-${Date.now().toString(36).slice(-4)}`;
+  const prefix = kind === 'income' ? 'gelir-ozel' : 'ozel';
+  return `${prefix}-${slug || 'kategori'}-${Date.now().toString(36).slice(-4)}`;
 }
 
 export function isBuiltinCategory(id: string): id is BuiltinCategory {
-  return (BUILTIN_CATEGORIES as readonly string[]).includes(id);
+  return ([...BUILTIN_CATEGORIES, ...INCOME_CATEGORIES] as readonly string[]).includes(id);
 }
 
 /**
@@ -80,6 +105,15 @@ export interface CategorySettings {
  * gidecek yeri yok. Adı yine de değiştirilebilir.
  */
 export const FALLBACK_CATEGORY: BuiltinCategory = 'diger';
+export const FALLBACK_INCOME: BuiltinCategory = 'gelir-diger';
+
+export function fallbackCategory(kind: EntryKind): BuiltinCategory {
+  return kind === 'income' ? FALLBACK_INCOME : FALLBACK_CATEGORY;
+}
+
+function isFallback(id: string): boolean {
+  return id === FALLBACK_CATEGORY || id === FALLBACK_INCOME;
+}
 
 function builtinName(id: BuiltinCategory, settings: CategorySettings): string {
   return settings.categoryNames?.[id]?.trim() || BUILTIN_CATEGORY_LABELS[id];
@@ -88,14 +122,14 @@ function builtinName(id: BuiltinCategory, settings: CategorySettings): string {
 /** Kategori seçilebilir durumda mı — silinmiş ya da bilinmiyorsa hayır. */
 export function isCategoryActive(id: Category, settings: CategorySettings = {}): boolean {
   if (isBuiltinCategory(id)) {
-    return id === FALLBACK_CATEGORY || !settings.hiddenCategories?.includes(id);
+    return isFallback(id) || !settings.hiddenCategories?.includes(id);
   }
   return (settings.customCategories ?? []).some((c) => c.id === id);
 }
 
 /** Silinmiş kategoriyi "Diğer"e çevirir; geçerliyse olduğu gibi bırakır. */
 export function resolveCategory(id: Category, settings: CategorySettings = {}): Category {
-  return isCategoryActive(id, settings) ? id : FALLBACK_CATEGORY;
+  return isCategoryActive(id, settings) ? id : fallbackCategory(categoryKind(id));
 }
 
 /** Ekranda ve belgelerde görünecek ad. Silinmiş kategori "Diğer" olarak görünür. */
@@ -108,14 +142,16 @@ export function categoryLabel(id: Category, settings: CategorySettings = {}): st
 /** Seçim listesi: önce yerleşikler, sonra kullanıcının eklediği kategoriler. */
 export function categoryOptions(
   settings: CategorySettings = {},
+  kind: EntryKind = 'expense',
 ): { id: Category; label: string; custom: boolean }[] {
+  const builtins = kind === 'income' ? INCOME_CATEGORIES : BUILTIN_CATEGORIES;
   return [
-    ...BUILTIN_CATEGORIES.filter((id) => isCategoryActive(id, settings)).map((id) => ({
+    ...builtins.filter((id: BuiltinCategory) => isCategoryActive(id, settings)).map((id: BuiltinCategory) => ({
       id: id as Category,
       label: builtinName(id, settings),
       custom: false,
     })),
-    ...(settings.customCategories ?? []).map((c) => ({
+    ...(settings.customCategories ?? []).filter((c) => categoryKind(c.id) === kind).map((c) => ({
       id: c.id as Category,
       label: c.label,
       custom: true,
@@ -157,7 +193,7 @@ export function removeCategory(
     customCategories: (settings.customCategories ?? []).filter((c) => c.id !== id),
     categoryNames: settings.categoryNames ?? {},
     hiddenCategories:
-      isBuiltinCategory(id) && id !== FALLBACK_CATEGORY && !hidden.includes(id)
+      isBuiltinCategory(id) && !isFallback(id) && !hidden.includes(id)
         ? [...hidden, id]
         : hidden,
   };

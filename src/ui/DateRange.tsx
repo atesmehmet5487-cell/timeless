@@ -52,11 +52,14 @@ export function TotalsBox({
   label,
   totals,
   split,
+  income,
 }: {
   label: string;
   totals: CurrencyTotal[];
   /** Ödenen ve kalan ayrı gösterilsin mi? */
   split: boolean;
+  /** Gelir listesinin toplamı mı? */
+  income?: boolean;
 }) {
   return (
     <div className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-surface-2 p-3.5">
@@ -70,9 +73,11 @@ export function TotalsBox({
             </p>
             {split && (
               <p className="text-xs text-muted">
-                <span className="text-ok">{formatMoneyShort(row.paid, row.currency)} ödendi</span>
+                <span className="text-ok">
+                  {formatMoneyShort(row.paid, row.currency)} {income ? 'alındı' : 'ödendi'}
+                </span>
                 {' · '}
-                {formatMoneyShort(row.pending, row.currency)} kaldı
+                {formatMoneyShort(row.pending, row.currency)} {income ? 'bekleniyor' : 'kaldı'}
               </p>
             )}
           </div>

@@ -13,6 +13,8 @@ import { dirname, join } from 'node:path';
 export interface Database {
   version: 1;
   payments: Record<string, unknown>[];
+  /** Gelirler; 1.5.0 öncesi dosyalarda yoktur. */
+  incomes?: Record<string, unknown>[];
   overrides: Record<string, unknown>[];
   contacts: Record<string, unknown>[];
   settings: Record<string, unknown> | null;

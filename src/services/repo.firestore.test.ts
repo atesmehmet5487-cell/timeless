@@ -9,7 +9,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeOverride } from '../domain/schedule';
-import type { Occurrence, Payment } from '../domain/types';
+import { DEFAULT_SETTINGS, type Occurrence, type Payment } from '../domain/types';
 import { applyUndo, findOverride, paymentStamp } from '../domain/undo';
 
 type Data = Record<string, unknown>;
@@ -351,5 +351,59 @@ describe('bulutta geçmiş temizliği', () => {
     const left = await repo.listOverrides();
     expect(left).toHaveLength(600);
     expect(left.every((o) => o.cleared && !o.paidAt)).toBe(true);
+  });
+});
+
+describe('bulutta gelirler', () => {
+  const income = payment({ id: 'g1', title: 'Kira', category: 'gelir-kira' });
+  const mark = {
+    id: 'g1_2026-09-15',
+    paymentId: 'g1',
+    originalDate: '2026-09-15',
+    status: 'paid' as const,
+    updatedAt: '2026-09-15T10:00:00.000Z',
+  };
+  const backup = (over = {}) => ({
+    version: 1 as const,
+    exportedAt: '',
+    payments: [payment()],
+    overrides: [],
+    contacts: [],
+    settings: DEFAULT_SETTINGS,
+    ...over,
+  });
+  let phone: InstanceType<typeof FirestoreRepository>;
+  let computer: InstanceType<typeof FirestoreRepository>;
+  beforeEach(async () => {
+    fake.docs.clear();
+    fake.commits = 0;
+    fake.failCommit = 0;
+    phone = new FirestoreRepository();
+    computer = new FirestoreRepository();
+    await phone.saveIncome(income);
+    await phone.saveOverride(mark);
+  });
+
+  it('öbür cihazda görünür, ödeme listesine karışmaz; silinince işareti de gider', async () => {
+    expect(await computer.listIncomes()).toHaveLength(1);
+    expect(await computer.listPayments()).toHaveLength(0);
+    await computer.purgeIncome('g1');
+    expect(await phone.getIncome('g1')).toBeUndefined();
+    expect(await phone.listOverrides()).toHaveLength(0);
+  });
+
+  it('eski yedek gelirlere dokunmaz, yeni yedek yerine koyar', async () => {
+    await phone.importAll(backup(), 'replace');
+    expect(await computer.listIncomes()).toHaveLength(1);
+    expect(await computer.listOverrides()).toHaveLength(1);
+    await phone.importAll(backup({ incomes: [{ ...income, id: 'g2' }] }), 'replace');
+    expect((await computer.listIncomes()).map((i) => i.id)).toEqual(['g2']);
+    expect(await computer.listOverrides()).toHaveLength(0);
+  });
+
+  it('süresi dolan çöp temizlenir', async () => {
+    await phone.saveIncome({ ...income, deletedAt: '2026-01-01T00:00:00.000Z' });
+    expect(await computer.purgeExpiredTrash()).toBe(1);
+    expect(await phone.listIncomes()).toHaveLength(0);
   });
 });

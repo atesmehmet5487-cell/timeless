@@ -6,10 +6,12 @@ import { guessCategory } from '../nlp/extract';
 import type { NewPaymentInput } from '../domain/payment';
 import {
   categoryOptions,
+  fallbackCategory,
   makeCategoryId,
   resolveCategory,
   type CategorySettings,
   type CustomCategory,
+  type EntryKind,
 } from '../domain/category';
 import { checkIban, formatIban, normalizeIban } from '../domain/iban';
 import type {
@@ -52,12 +54,12 @@ export interface PaymentDraft {
   note: string;
 }
 
-export function emptyDraft(today = D.today()): PaymentDraft {
+export function emptyDraft(today = D.today(), kind: EntryKind = 'expense'): PaymentDraft {
   return {
     title: '',
     amountText: '',
     currency: 'TRY',
-    category: 'diger',
+    category: fallbackCategory(kind),
     // Varsayılan tek seferlik: takvimden seçilen güne kayıt eklemek en sık iş
     repeat: 'once',
     date: today,
@@ -96,8 +98,21 @@ export function draftFromPayment(p: Payment): PaymentDraft {
   };
 }
 
-export function draftToInput(draft: PaymentDraft, today = D.today()): NewPaymentInput {
-  const recurrence: Recurrence = (() => {
+/** Başlangıç günü dışında aynı kural mı? */
+function sameRule(a: Recurrence, b: Recurrence): boolean {
+  if (a.type === 'monthly' && b.type === 'monthly') return a.day === b.day;
+  if (a.type === 'weekly' && b.type === 'weekly') return a.weekday === b.weekday;
+  if (a.type === 'yearly' && b.type === 'yearly') return a.month === b.month && a.day === b.day;
+  return false;
+}
+
+/** previous: düzenlenen kaydın kuralı; değişmediyse başlangıcı korunur. */
+export function draftToInput(
+  draft: PaymentDraft,
+  today = D.today(),
+  previous?: Recurrence,
+): NewPaymentInput {
+  const next: Recurrence = (() => {
     switch (draft.repeat) {
       case 'once':
         return { type: 'once', date: draft.date };
@@ -111,6 +126,8 @@ export function draftToInput(draft: PaymentDraft, today = D.today()): NewPayment
       }
     }
   })();
+  // Başlangıç bugüne çekilseydi geçmişte ödenen günler listelerden düşerdi
+  const recurrence = previous && sameRule(previous, next) ? previous : next;
 
   return {
     title: draft.title,
@@ -134,6 +151,8 @@ export function PaymentSheet({
   onDelete,
   categories,
   onAddCategory,
+  kind = 'expense',
+  previous,
 }: {
   open: boolean;
   initial: PaymentDraft;
@@ -145,7 +164,12 @@ export function PaymentSheet({
   categories: CategorySettings;
   /** Yeni kategori kaydeder ve seçili hâle getirir. */
   onAddCategory: (category: CustomCategory) => void | Promise<void>;
+  /** Gelir formunda hatırlatma ve IBAN yoktur. */
+  kind?: EntryKind;
+  /** Düzenlenen kaydın tekrar kuralı. */
+  previous?: Recurrence;
 }) {
+  const income = kind === 'income';
   const [draft, setDraft] = useState<PaymentDraft>(initial);
   const [lastInitial, setLastInitial] = useState(initial);
   /** Kullanıcı kategoriyi elle seçtiyse başlıktan tahmin etmeyi bırakırız. */
@@ -167,7 +191,7 @@ export function PaymentSheet({
   const saveCategory = async () => {
     const label = newCategory.trim();
     if (!label) return;
-    const category: CustomCategory = { id: makeCategoryId(label), label };
+    const category: CustomCategory = { id: makeCategoryId(label, kind), label };
     await onAddCategory(category);
     setCategoryTouched(true);
     set('category', category.id);
@@ -181,19 +205,19 @@ export function PaymentSheet({
 
   return (
     <Sheet open={open} title={title} onClose={onClose}>
-      <Field label="Ne ödemesi?">
+      <Field label={income ? 'Ne geliri?' : 'Ne ödemesi?'}>
         <input
           className={inputClass}
           value={draft.title}
           autoFocus
-          placeholder="Ziraat kart ödeme"
+          placeholder={income ? 'Dükkân kirası' : 'Ziraat kart ödeme'}
           onChange={(e) => {
             const title = e.target.value;
             setDraft((d) => ({
               ...d,
               title,
               // Tahmin edilen kategori silinmişse "Diğer"e düşer
-              category: categoryTouched
+              category: categoryTouched || income
                 ? d.category
                 : resolveCategory(guessCategory(title), categories),
             }));
@@ -239,7 +263,7 @@ export function PaymentSheet({
               set('category', e.target.value as Category);
             }}
           >
-            {categoryOptions(categories).map((option) => (
+            {categoryOptions(categories, kind).map((option) => (
               <option key={option.id} value={option.id}>
                 {option.label}
               </option>
@@ -338,16 +362,18 @@ export function PaymentSheet({
       )}
 
       <div className="flex gap-3">
-        <div className="flex-1">
-          <Field label="Ek hatırlatma saati">
-            <input
-              type="time"
-              className={inputClass}
-              value={draft.remindAt}
-              onChange={(e) => set('remindAt', e.target.value)}
-            />
-          </Field>
-        </div>
+        {!income && (
+          <div className="flex-1">
+            <Field label="Ek hatırlatma saati">
+              <input
+                type="time"
+                className={inputClass}
+                value={draft.remindAt}
+                onChange={(e) => set('remindAt', e.target.value)}
+              />
+            </Field>
+          </div>
+        )}
         <div className="flex-1">
           <Field label="Hafta sonuna denk gelirse">
             <select
@@ -363,22 +389,24 @@ export function PaymentSheet({
         </div>
       </div>
 
-      <Field label="IBAN (isteğe bağlı)">
-        <input
-          className={inputClass}
-          value={draft.iban}
-          inputMode="text"
-          placeholder="TR00 0000 0000 0000 0000 0000 00"
-          onChange={(e) => set('iban', e.target.value)}
-          onBlur={() => draft.iban && set('iban', formatIban(draft.iban))}
-        />
-        {ibanCheck.state === 'valid' && (
-          <span className="mt-1 block text-xs text-ok">IBAN geçerli görünüyor</span>
-        )}
-        {ibanCheck.state === 'suspicious' && (
-          <span className="mt-1 block text-xs text-warn">{ibanCheck.message}</span>
-        )}
-      </Field>
+      {!income && (
+        <Field label="IBAN (isteğe bağlı)">
+          <input
+            className={inputClass}
+            value={draft.iban}
+            inputMode="text"
+            placeholder="TR00 0000 0000 0000 0000 0000 00"
+            onChange={(e) => set('iban', e.target.value)}
+            onBlur={() => draft.iban && set('iban', formatIban(draft.iban))}
+          />
+          {ibanCheck.state === 'valid' && (
+            <span className="mt-1 block text-xs text-ok">IBAN geçerli görünüyor</span>
+          )}
+          {ibanCheck.state === 'suspicious' && (
+            <span className="mt-1 block text-xs text-warn">{ibanCheck.message}</span>
+          )}
+        </Field>
+      )}
 
       <Field label="Not">
         <input
@@ -395,7 +423,7 @@ export function PaymentSheet({
           size="lg"
           full
           disabled={!canSave}
-          onClick={() => onSave(draftToInput(draft))}
+          onClick={() => onSave(draftToInput(draft, D.today(), previous))}
         >
           Kaydet
         </Button>

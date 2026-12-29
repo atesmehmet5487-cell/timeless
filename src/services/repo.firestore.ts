@@ -32,10 +32,16 @@ import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
 import { cloudDb, currentTeamId } from './cloud';
-import { TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import {
+  importedSettings,
+  replacedRecords,
+  TRASH_RETENTION_DAYS,
+  type BackupData,
+  type Repository,
+} from './repo';
 import { VaultExistsError, type VaultEntry, type VaultMeta, type VaultStore } from './vault';
 
-type Collection = 'payments' | 'overrides' | 'contacts' | 'vault';
+type Collection = 'payments' | 'incomes' | 'overrides' | 'contacts' | 'vault';
 
 function teamPath(name: Collection | 'settings'): string {
   return `teams/${currentTeamId()}/${name}`;
@@ -149,9 +155,14 @@ export class FirestoreRepository implements Repository {
     );
   }
 
-  async purgePayment(id: string): Promise<void> {
+  purgePayment(id: string): Promise<void> {
+    return this.purgeRecord('payments', id);
+  }
+
+  /** Kaydı ve müdahalelerini kalıcı siler. */
+  private async purgeRecord(name: 'payments' | 'incomes', id: string): Promise<void> {
     const batch = writeBatch(cloudDb());
-    batch.delete(doc(cloudDb(), teamPath('payments'), id));
+    batch.delete(doc(cloudDb(), teamPath(name), id));
     const overrides = await this.readAll<Override>('overrides');
     for (const override of overrides.filter((o) => o.paymentId === id)) {
       batch.delete(doc(cloudDb(), teamPath('overrides'), override.id));
@@ -161,11 +172,32 @@ export class FirestoreRepository implements Repository {
 
   async purgeExpiredTrash(olderThanDays = TRASH_RETENTION_DAYS): Promise<number> {
     const cutoff = new Date(Date.now() - olderThanDays * 86400000).toISOString();
-    const expired = (await this.readAll<Payment>('payments')).filter(
-      (p) => p.deletedAt && p.deletedAt < cutoff,
-    );
-    for (const payment of expired) await this.purgePayment(payment.id);
-    return expired.length;
+    let removed = 0;
+    for (const name of ['payments', 'incomes'] as const) {
+      for (const { id, deletedAt } of await this.readAll<Payment>(name)) {
+        if (!deletedAt || deletedAt >= cutoff) continue;
+        await this.purgeRecord(name, id);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  listIncomes(): Promise<Payment[]> {
+    return this.readAll<Payment>('incomes');
+  }
+
+  async getIncome(id: string): Promise<Payment | undefined> {
+    const snapshot = await getDoc(doc(cloudDb(), teamPath('incomes'), id));
+    return snapshot.exists() ? (snapshot.data() as Payment) : undefined;
+  }
+
+  async saveIncome(income: Payment): Promise<void> {
+    await setDoc(doc(cloudDb(), teamPath('incomes'), income.id), clean(income));
+  }
+
+  purgeIncome(id: string): Promise<void> {
+    return this.purgeRecord('incomes', id);
   }
 
   async listOverrides(from?: ISODate, to?: ISODate): Promise<Override[]> {
@@ -270,6 +302,7 @@ export class FirestoreRepository implements Repository {
     const db = cloudDb();
     const stops = [
       onSnapshot(collection(db, teamPath('payments')), changed),
+      onSnapshot(collection(db, teamPath('incomes')), changed),
       onSnapshot(collection(db, teamPath('overrides')), changed),
       onSnapshot(collection(db, teamPath('contacts')), changed),
       onSnapshot(doc(db, teamPath('settings'), 'team'), changed),
@@ -282,8 +315,9 @@ export class FirestoreRepository implements Repository {
   }
 
   async exportAll(): Promise<BackupData> {
-    const [payments, overrides, contacts, settings] = await Promise.all([
+    const [payments, incomes, overrides, contacts, settings] = await Promise.all([
       this.listPayments({ includeArchived: true, includeDeleted: true }),
+      this.listIncomes(),
       this.listOverrides(),
       this.listContacts(),
       this.getSettings(),
@@ -292,6 +326,7 @@ export class FirestoreRepository implements Repository {
       version: 1,
       exportedAt: new Date().toISOString(),
       payments,
+      incomes,
       overrides,
       contacts,
       settings,
@@ -306,28 +341,41 @@ export class FirestoreRepository implements Repository {
   async importAll(data: BackupData, mode: 'replace' | 'merge'): Promise<void> {
     const overrideId = (o: Override) => `${o.paymentId}_${o.originalDate}`;
     try {
+      const { incomes, overrides: marks } =
+        mode === 'replace' && !data.incomes
+          ? replacedRecords(data, {
+              incomes: await this.listIncomes(),
+              overrides: await this.readAll<Override>('overrides'),
+            })
+          : { incomes: data.incomes ?? [], overrides: data.overrides };
       await this.commitAll([
+        ...incomes.map((i) => ({ name: 'incomes' as const, id: i.id, value: clean(i) })),
         ...data.payments.map((p) => ({ name: 'payments' as const, id: p.id, value: clean(p) })),
-        ...data.overrides.map((o) => ({
+        ...marks.map((o) => ({
           name: 'overrides' as const,
           id: overrideId(o),
           value: clean({ ...o, id: overrideId(o) }),
         })),
         ...data.contacts.map((c) => ({ name: 'contacts' as const, id: c.id, value: clean(c) })),
       ]);
-      await this.saveSettings(data.settings);
+      await this.saveSettings(importedSettings(data, await this.getSettings()));
 
       if (mode === 'replace') {
-        const [payments, overrides] = await Promise.all([
+        const [payments, oldIncomes, overrides] = await Promise.all([
           this.readAll<Payment>('payments'),
+          this.listIncomes(),
           this.readAll<Override>('overrides'),
         ]);
         const keptPayments = new Set(data.payments.map((p) => p.id));
-        const keptOverrides = new Set(data.overrides.map(overrideId));
+        const keptIncomes = new Set(incomes.map((i) => i.id));
+        const keptOverrides = new Set(marks.map(overrideId));
         await this.commitAll([
           ...payments
             .filter((p) => !keptPayments.has(p.id))
             .map((p) => ({ name: 'payments' as const, id: p.id })),
+          ...oldIncomes
+            .filter((i) => !keptIncomes.has(i.id))
+            .map((i) => ({ name: 'incomes' as const, id: i.id })),
           ...overrides
             .filter((o) => !keptOverrides.has(overrideId(o)))
             .map((o) => ({ name: 'overrides' as const, id: overrideId(o) })),

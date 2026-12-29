@@ -95,6 +95,18 @@ export class CloudWithDeviceSettings implements Repository {
   purgeExpiredTrash(olderThanDays?: number): Promise<number> {
     return this.cloud.purgeExpiredTrash(olderThanDays);
   }
+  listIncomes(): Promise<Payment[]> {
+    return this.cloud.listIncomes();
+  }
+  getIncome(id: string): Promise<Payment | undefined> {
+    return this.cloud.getIncome(id);
+  }
+  saveIncome(income: Payment): Promise<void> {
+    return this.cloud.saveIncome(income);
+  }
+  purgeIncome(id: string): Promise<void> {
+    return this.cloud.purgeIncome(id);
+  }
   listOverrides(from?: ISODate, to?: ISODate): Promise<Override[]> {
     return this.cloud.listOverrides(from, to);
   }

@@ -235,3 +235,34 @@ export function summarizePeriod(
     dailyAverage: days > 0 ? total / days : 0,
   };
 }
+
+/** Gelir ile giderin karşılaştırması — ikisi de aynı dönem ve para biriminde. */
+export interface CashflowStats extends PeriodRange {
+  currency: Currency;
+  income: PeriodStats;
+  expense: PeriodStats;
+  /** Alınan − ödenen: şimdiye kadar gerçekleşen. */
+  netActual: number;
+  /** Beklenen gelir ve kalan ödemeler de dahil. */
+  netExpected: number;
+}
+
+export function summarizeCashflow(
+  incomes: Payment[],
+  payments: Payment[],
+  overrides: Override[],
+  kind: PeriodKind,
+  anchor: ISODate,
+  opts: { today?: ISODate; currency?: Currency; categories?: CategorySettings } = {},
+): CashflowStats {
+  const income = summarizePeriod(incomes, overrides, kind, anchor, opts);
+  const expense = summarizePeriod(payments, overrides, kind, anchor, opts);
+  return {
+    ...periodRange(kind, anchor),
+    currency: income.currency,
+    income,
+    expense,
+    netActual: income.paid - expense.paid,
+    netExpected: income.total - expense.total,
+  };
+}

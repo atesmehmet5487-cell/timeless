@@ -1,6 +1,7 @@
-/** Giderde bir kategoriye tıklanınca açılan ödeme listesi. */
+/** Gelir ya da giderde bir kategoriye tıklanınca açılan liste. */
 import { useState } from 'react';
 import * as D from '../domain/date';
+import { categoryKind } from '../domain/category';
 import { formatMoneyShort } from '../domain/money';
 import { categoryOccurrences, totalsByCurrency } from '../domain/stats';
 import type { Store } from '../store';
@@ -20,8 +21,10 @@ export function CategorySheet({
   onClose: () => void;
 }) {
   const [range, setRange] = useState(initial);
+  const income = categoryKind(category.id) === 'income';
+  const word = income ? 'gelir' : 'ödeme';
   const list = categoryOccurrences(
-    store.payments,
+    income ? store.incomes : store.payments,
     store.overrides,
     category.id,
     range.from,
@@ -47,7 +50,9 @@ export function CategorySheet({
             <span className="min-w-0 flex-1 break-words">
               {o.payment.title}
               {o.overdue && ' (gecikmeli)'}
-              {o.status === 'paid' && <span className="text-xs text-ok"> ödendi</span>}
+              {o.status === 'paid' && (
+                <span className="text-xs text-ok"> {income ? 'alındı' : 'ödendi'}</span>
+              )}
             </span>
             <span className="tnum shrink-0 font-semibold">
               {typeof o.payment.amount === 'number'
@@ -57,12 +62,17 @@ export function CategorySheet({
           </li>
         ))}
         {list.length === 0 && (
-          <li className="py-6 text-center text-sm text-muted">Bu tarihlerde ödeme yok.</li>
+          <li className="py-6 text-center text-sm text-muted">Bu tarihlerde {word} yok.</li>
         )}
       </ul>
 
       <div className="pb-5">
-        <TotalsBox label={`Toplam (${list.length} ödeme)`} totals={totalsByCurrency(list)} split />
+        <TotalsBox
+          label={`Toplam (${list.length} ${word})`}
+          totals={totalsByCurrency(list)}
+          split
+          income={income}
+        />
       </div>
     </Sheet>
   );

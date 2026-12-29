@@ -135,6 +135,8 @@ yükle" düğmesi aynı işi elle yapar.
       Windows kabuğu (tepsi + arka plan zamanlayıcı), Android adaptörü
 - [x] Faz 5 — PDF + Excel üretimi, WhatsApp paylaşımı, kişi rehberi
 - [x] Gider tablosu — gün/hafta/ay/yıl, kategori dağılımı, PDF + Excel çıktısı
+- [x] Gelirler — kategoriler, "Alındı" işareti, gelir-gider özeti (gün/hafta/ay/yıl), PDF + Excel
+- [x] Şifre kasası — güçlü kasa şifresi kuralı, güç göstergesi, şifre üretici
 - [x] Kategoriler — "cari" dahil yerleşikler + kullanıcının kendi kategorileri;
       hepsinin adı düzeltilebilir, "Diğer" dışında hepsi silinebilir
 - [x] Not — kayda yazılan not PDF/Excel planında NOT sütununda görünür

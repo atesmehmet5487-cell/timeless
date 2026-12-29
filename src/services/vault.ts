@@ -9,7 +9,6 @@
  * anahtarı sarar. Böylece şifre değişince kayıtları yeniden yazmak gerekmez.
  */
 
-export const MIN_VAULT_PASSWORD = 6;
 const ITERATIONS = 600_000;
 
 /** Şifrelenmiş veri: base64 başlangıç vektörü + base64 şifreli metin. */

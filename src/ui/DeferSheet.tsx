@@ -11,10 +11,12 @@ export function DeferSheet({
   occurrence,
   onClose,
   onDefer,
+  income,
 }: {
   occurrence: Occurrence | null;
   onClose: () => void;
   onDefer: (date: ISODate) => void;
+  income?: boolean;
 }) {
   const base = occurrence?.date ?? D.today();
   const [date, setDate] = useState<ISODate>(D.addDays(base, 1));
@@ -37,8 +39,8 @@ export function DeferSheet({
   return (
     <Sheet open title="Başka güne taşı" onClose={onClose}>
       <p className="mb-4 text-sm text-muted">
-        <span className="font-medium text-white">{occurrence.payment.title}</span> kaydının{' '}
-        {D.formatLongTR(occurrence.date, false)} tarihli ödemesi taşınacak. Serinin diğer ayları
+        <span className="font-medium text-ink">{occurrence.payment.title}</span> kaydının{' '}
+        {D.formatLongTR(occurrence.date, false)} tarihli {income ? 'geliri' : 'ödemesi'} taşınacak. Serinin diğer ayları
         etkilenmez.
       </p>
 

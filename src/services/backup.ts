@@ -30,6 +30,7 @@ function download(text: string, fileName: string): void {
 
 export interface BackupSummary {
   payments: number;
+  incomes: number;
   overrides: number;
   contacts: number;
   exportedAt: string;
@@ -38,6 +39,7 @@ export interface BackupSummary {
 export function summarize(data: BackupData): BackupSummary {
   return {
     payments: data.payments.length,
+    incomes: data.incomes?.length ?? 0,
     overrides: data.overrides.length,
     contacts: data.contacts.length,
     exportedAt: data.exportedAt,
@@ -80,6 +82,8 @@ export async function readBackupFile(file: File): Promise<BackupData> {
     version: BACKUP_VERSION,
     exportedAt: data.exportedAt ?? new Date().toISOString(),
     payments: data.payments,
+    // Alan yoksa eski yedektir; boş liste sayılırsa eldeki gelirler silinirdi
+    incomes: Array.isArray(data.incomes) ? data.incomes : undefined,
     overrides: data.overrides,
     contacts: data.contacts ?? [],
     settings: data.settings as BackupData['settings'],

@@ -180,3 +180,76 @@ describe('geçmiş temizliği', () => {
     expect(await repo.purgeOverridesBefore('2026-06-26')).toBe(0);
   });
 });
+
+describe('gelirler', () => {
+  const income = (over: Partial<Payment> = {}) =>
+    payment({ id: 'g1', title: 'Dükkân kirası', category: 'gelir-kira', no: undefined, ...over });
+  const received = () => makeOverride(occurrence(income()), { status: 'paid' });
+
+  it('ödemelerden ayrı durur, yedeğe girer', async () => {
+    await repo.saveIncome(income());
+    await repo.saveIncome(income({ amount: 250 }));
+    expect(await repo.listPayments()).toHaveLength(0);
+    expect((await repo.exportAll()).incomes).toEqual([income({ amount: 250 })]);
+  });
+
+  it('silinen gelir geri alınır; işareti de geri alınabilir', async () => {
+    await repo.saveIncome(income());
+    const gone = income({ deletedAt: '2026-12-26T10:00:00.000Z' });
+    await repo.saveIncome(gone);
+    const entry: UndoEntry = {
+      kind: 'payment',
+      label: '',
+      paymentId: 'g1',
+      income: true,
+      before: income(),
+      after: paymentStamp(gone),
+      gone: true,
+    };
+    expect(await applyUndo(repo, entry)).toBe(true);
+    expect((await repo.getIncome('g1'))?.deletedAt).toBeUndefined();
+    expect(await repo.listPayments()).toHaveLength(0);
+  });
+
+  it('kalıcı silme ve süresi dolan çöp, işaretleri de götürür', async () => {
+    for (const purge of [() => repo.purgeIncome('g1'), () => repo.purgeExpiredTrash()]) {
+      await repo.saveIncome(income({ deletedAt: '2026-01-01T00:00:00.000Z' }));
+      await repo.saveOverride(received());
+      await purge();
+      expect(await repo.listIncomes()).toHaveLength(0);
+      expect(await repo.listOverrides()).toHaveLength(0);
+    }
+  });
+
+  it('gelir bilmeyen eski yedek gelirleri, işaretlerini ve kategorilerini silmez', async () => {
+    const custom = { id: 'gelir-ozel-faiz-1', label: 'Faiz' };
+    await repo.saveSettings({ ...DEFAULT_SETTINGS, customCategories: [custom] });
+    await repo.savePayment(payment({ id: 'eski' }));
+    await repo.saveIncome(income());
+    await repo.saveOverride(received());
+    const old = {
+      version: 1 as const,
+      exportedAt: '',
+      payments: [payment()],
+      overrides: [],
+      contacts: [],
+      settings: DEFAULT_SETTINGS,
+    };
+    await repo.importAll(old, 'replace');
+    expect((await repo.listPayments()).map((p) => p.id)).toEqual(['p1']);
+    expect(await repo.listIncomes()).toHaveLength(1);
+    expect((await repo.listOverrides()).map((o) => o.paymentId)).toEqual(['g1']);
+    expect((await repo.getSettings()).customCategories).toEqual([custom]);
+
+    await repo.importAll(
+      { ...old, settings: { ...DEFAULT_SETTINGS, customCategories: [custom] } },
+      'replace',
+    );
+    expect((await repo.getSettings()).customCategories).toEqual([custom]);
+
+    // Yeni yedekte liste boşsa gerçekten boştur
+    await repo.importAll({ ...old, incomes: [] }, 'replace');
+    expect(await repo.listIncomes()).toHaveLength(0);
+    expect(await repo.listOverrides()).toHaveLength(0);
+  });
+});

@@ -53,8 +53,8 @@ export function CleanupSection({
     <section className="rounded-card border border-line bg-surface p-4">
       <h3 className="mb-1 font-semibold">Geçmiş temizliği</h3>
       <p className="mb-3 text-xs text-muted">
-        Eski "ödendi" işaretlerini siler. Ödeme kayıtların ve gelecek tarihlerin
-        etkilenmez; yalnızca geçmişin ayrıntısı gider.
+        Eski "ödendi" ve "alındı" işaretlerini siler. Kayıtların ve gelecek tarihlerin
+        etkilenmez; o günler geçmiş özetlerden çıkar.
       </p>
 
       <div className="mb-3 grid grid-cols-3 gap-2">

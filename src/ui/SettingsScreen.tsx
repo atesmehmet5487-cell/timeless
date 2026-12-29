@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react';
 import {
   categoryLabel,
   categoryOptions,
-  FALLBACK_CATEGORY,
+  categoryKind,
+  fallbackCategory,
+  type EntryKind,
   makeCategoryId,
   removeCategory,
   renameCategory,
@@ -156,7 +158,8 @@ export function SettingsScreen({
         </p>
       </section>
 
-      <CategoriesSection store={store} onToast={onToast} />
+      <CategoriesSection store={store} onToast={onToast} kind="expense" />
+      <CategoriesSection store={store} onToast={onToast} kind="income" />
 
       {/* Bildirim izni */}
       <section className="rounded-2xl border border-line bg-surface p-4">
@@ -486,12 +489,21 @@ function StartupSection({ store, onToast }: { store: Store; onToast: (m: string)
 }
 
 /** Kategori adlarını düzeltme, kategori silme ve yeni kategori ekleme. */
-function CategoriesSection({ store, onToast }: { store: Store; onToast: (m: string) => void }) {
+function CategoriesSection({
+  store,
+  onToast,
+  kind,
+}: {
+  store: Store;
+  onToast: (m: string) => void;
+  kind: EntryKind;
+}) {
+  const fallback = fallbackCategory(kind);
   /** Adı düzenlenen kategori ve yazılan yeni ad. */
   const [editing, setEditing] = useState<{ id: string; label: string } | null>(null);
   const [newLabel, setNewLabel] = useState('');
   const settings = store.settings;
-  const hiddenCount = settings.hiddenCategories.length;
+  const hiddenCount = settings.hiddenCategories.filter((id) => categoryKind(id) === kind).length;
 
   const save = (changes: Partial<typeof settings>) =>
     store.saveSettings({ ...store.settings, ...changes });
@@ -510,7 +522,7 @@ function CategoriesSection({ store, onToast }: { store: Store; onToast: (m: stri
     const label = newLabel.trim();
     if (!label) return;
     await save({
-      customCategories: [...settings.customCategories, { id: makeCategoryId(label), label }],
+      customCategories: [...settings.customCategories, { id: makeCategoryId(label, kind), label }],
     });
     setNewLabel('');
     onToast(`"${label}" kategorisi eklendi`);
@@ -518,15 +530,17 @@ function CategoriesSection({ store, onToast }: { store: Store; onToast: (m: stri
 
   return (
     <section className="rounded-card border border-line bg-surface p-4">
-      <h3 className="mb-1 font-semibold">Kategoriler</h3>
+      <h3 className="mb-1 font-semibold">
+        {kind === 'income' ? 'Gelir kategorileri' : 'Ödeme kategorileri'}
+      </h3>
       <p className="mb-3 text-xs text-muted">
         ✏️ ile adını düzeltebilir, Sil ile kaldırabilirsin. Silinen kategorideki
-        kayıtlar kaybolmaz, “{categoryLabel(FALLBACK_CATEGORY, settings)}” altında
-        görünür. “{categoryLabel(FALLBACK_CATEGORY, settings)}” silinemez.
+        kayıtlar kaybolmaz, “{categoryLabel(fallback, settings)}” altında
+        görünür. “{categoryLabel(fallback, settings)}” silinemez.
       </p>
 
       <div className="space-y-2">
-        {categoryOptions(settings).map((category) =>
+        {categoryOptions(settings, kind).map((category) =>
           editing?.id === category.id ? (
             <div
               key={category.id}
@@ -570,7 +584,7 @@ function CategoriesSection({ store, onToast }: { store: Store; onToast: (m: stri
               >
                 ✏️
               </Button>
-              {category.id !== FALLBACK_CATEGORY && (
+              {category.id !== fallback && (
                 <Button
                   size="sm"
                   variant="danger"
@@ -604,7 +618,9 @@ function CategoriesSection({ store, onToast }: { store: Store; onToast: (m: stri
         <button
           className="mt-3 text-xs font-medium text-accent hover:underline"
           onClick={() => {
-            void save({ hiddenCategories: [] });
+            void save({
+              hiddenCategories: settings.hiddenCategories.filter((id) => categoryKind(id) !== kind),
+            });
             onToast('Silinen hazır kategoriler geri getirildi');
           }}
         >

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { categoryKind, type EntryKind } from '../domain/category';
 import * as D from '../domain/date';
 import { createPayment, findDuplicate, type NewPaymentInput } from '../domain/payment';
 import { speakableSummary } from '../domain/summary';
@@ -19,7 +20,7 @@ import { LockScreen } from './LockScreen';
 import { OccurrenceRow } from './OccurrenceRow';
 import { PaymentsScreen } from './PaymentsScreen';
 import { PlanSheet } from './PlanSheet';
-import { ReportScreen } from './ReportScreen';
+import { ReportScreen, type ReportView } from './ReportScreen';
 import { ContactsSheet, ShareSheet } from './ShareSheet';
 import { SettingsScreen } from './SettingsScreen';
 import { PaymentSheet, draftFromPayment, emptyDraft, type PaymentDraft } from './PaymentSheet';
@@ -65,7 +66,12 @@ export function App() {
     setMonth(D.startOfMonth(next));
   }, []);
 
-  const [sheet, setSheet] = useState<{ draft: PaymentDraft; editing?: Payment } | null>(null);
+  const [sheet, setSheet] = useState<{
+    draft: PaymentDraft;
+    kind: EntryKind;
+    editing?: Payment;
+  } | null>(null);
+  const [reportView, setReportView] = useState<ReportView>('summary');
   const [deferring, setDeferring] = useState<Occurrence | null>(null);
   /** Mükerrer uyarısı gösterilen kayıt — ikinci kaydet onay sayılır. */
   const [pendingDuplicate, setPendingDuplicate] = useState<string | null>(null);
@@ -169,15 +175,17 @@ export function App() {
   }, [store, selectDate]);
 
   const plan = store.planFor(date);
-  const openNew = () => setSheet({ draft: emptyDraft(date) });
-  const openEdit = (payment: Payment) =>
-    setSheet({ draft: draftFromPayment(payment), editing: payment });
+  const openNew = (kind: EntryKind = 'expense') =>
+    setSheet({ draft: emptyDraft(date, kind), kind });
+  const openEdit = (payment: Payment, kind: EntryKind = 'expense') =>
+    setSheet({ draft: draftFromPayment(payment), kind, editing: payment });
 
   const savePayment = async (input: NewPaymentInput) => {
+    const income = sheet?.kind === 'income';
     // Aynı başlık + aynı tekrar kuralı: büyük ihtimalle yanlışlıkla iki kez giriliyor
     if (!sheet?.editing) {
       const candidate = createPayment(input, store.settings);
-      const duplicate = findDuplicate(store.payments, candidate);
+      const duplicate = findDuplicate(income ? store.incomes : store.payments, candidate);
       if (duplicate && duplicate.id !== pendingDuplicate) {
         setPendingDuplicate(duplicate.id);
         show(`"${duplicate.title}" zaten kayıtlı. Yine de eklemek için tekrar Kaydet'e bas.`);
@@ -189,11 +197,12 @@ export function App() {
     if (sheet?.editing) {
       const base = sheet.editing;
       const fresh = createPayment(input, store.settings);
-      await store.updatePayment({ ...base, ...fresh, id: base.id, createdAt: base.createdAt });
+      const next = { ...base, ...fresh, id: base.id, createdAt: base.createdAt };
+      await (income ? store.updateIncome(next) : store.updatePayment(next));
       show('Kayıt güncellendi');
     } else {
-      await store.addPayment(input);
-      show('Ödeme kaydedildi');
+      await (income ? store.addIncome(input) : store.addPayment(input));
+      show(income ? 'Gelir kaydedildi' : 'Ödeme kaydedildi');
     }
     setSheet(null);
   };
@@ -207,12 +216,13 @@ export function App() {
     );
   };
 
-  const row = (o: Occurrence) => {
+  const row = (o: Occurrence, kind: EntryKind = 'expense') => {
     const entry = store.undoFor(o.paymentId, o.originalDate);
     return (
       <OccurrenceRow
         key={`${o.paymentId}-${o.originalDate}`}
         occurrence={o}
+        kind={kind}
         categories={store.settings}
         onCopyIban={async (iban) => {
           await navigator.clipboard?.writeText(iban).catch(() => undefined);
@@ -220,7 +230,7 @@ export function App() {
         }}
         onPaid={() => void store.setOccurrenceStatus(o, { status: 'paid' })}
         onDefer={() => setDeferring(o)}
-        onEdit={() => openEdit(o.payment)}
+        onEdit={() => openEdit(o.payment, kind)}
         onUndo={
           entry
             ? () => void undo(entry)
@@ -232,6 +242,8 @@ export function App() {
       />
     );
   };
+
+  const paymentRow = (o: Occurrence) => row(o);
 
   const readAloud = useCallback(
     (which = plan) => {
@@ -314,7 +326,7 @@ export function App() {
             [
               ['today', 'Bugün'],
               ['payments', 'Kayıtlar'],
-              ['report', 'Gider'],
+              ['report', 'Gelir/Gider'],
               ['vault', 'Şifreler'],
               ['settings', 'Ayarlar'],
             ] as [Tab, string][]
@@ -342,14 +354,22 @@ export function App() {
             month={month}
             onChangeDate={selectDate}
             onChangeMonth={setMonth}
-            onAdd={openNew}
-            row={row}
+            onAdd={() => openNew()}
+            row={paymentRow}
           />
         )}
         {tab === 'payments' && (
-          <PaymentsScreen store={store} onEdit={openEdit} onUndo={undo} row={row} />
+          <PaymentsScreen store={store} onEdit={(p) => openEdit(p)} onUndo={undo} row={paymentRow} />
         )}
-        {tab === 'report' && <ReportScreen store={store} onResult={show} />}
+        {tab === 'report' && (
+          <ReportScreen
+            store={store}
+            view={reportView}
+            onChangeView={setReportView}
+            incomeRow={(o) => row(o, 'income')}
+            onResult={show}
+          />
+        )}
         {tab === 'vault' && <VaultScreen store={store} onToast={show} />}
         {tab === 'settings' && (
           <SettingsScreen store={store} license={license} onToast={show} onOpenAuth={() => setAuthOpen(true)} />
@@ -372,9 +392,12 @@ export function App() {
       {/* Geniş ekranda düğme tüm genişliği kaplamasın */}
       {tab !== 'vault' && (
         <div className="safe-bottom border-t border-line bg-surface/90 px-4 py-3 backdrop-blur">
-          <div className="mx-auto flex items-center gap-2 lg:max-w-sm">
-            <Button variant="primary" size="lg" full onClick={openNew}>
-              + Ödeme ekle
+          <div className="mx-auto flex items-center gap-2 lg:max-w-lg">
+            <Button variant="ok" size="lg" full onClick={() => openNew('income')}>
+              + Gelir<span className="max-[479px]:hidden"> ekle</span>
+            </Button>
+            <Button variant="primary" size="lg" full onClick={() => openNew()}>
+              + Ödeme<span className="max-[479px]:hidden"> ekle</span>
             </Button>
             <div className="flex shrink-0 gap-1 min-[480px]:hidden">{quickActions}</div>
           </div>
@@ -384,7 +407,7 @@ export function App() {
       {planOpen && (
         <PlanSheet
           store={store}
-          row={row}
+          row={paymentRow}
           onClose={() => setPlanOpen(false)}
           onResult={(message) => show(message, 6000)}
           onManageContacts={() => setContactsOpen(true)}
@@ -395,7 +418,17 @@ export function App() {
         <PaymentSheet
           open
           initial={sheet.draft}
-          title={sheet.editing ? 'Ödemeyi düzenle' : 'Yeni ödeme'}
+          kind={sheet.kind}
+          previous={sheet.editing?.recurrence}
+          title={
+            sheet.kind === 'income'
+              ? sheet.editing
+                ? 'Geliri düzenle'
+                : 'Yeni gelir'
+              : sheet.editing
+                ? 'Ödemeyi düzenle'
+                : 'Yeni ödeme'
+          }
           onClose={() => {
             setSheet(null);
             setPendingDuplicate(null);
@@ -412,7 +445,10 @@ export function App() {
           onDelete={
             sheet.editing
               ? async () => {
-                  await store.trashPayment(sheet.editing!.id);
+                  const target = sheet.editing!;
+                  await (sheet.kind === 'income'
+                    ? store.trashIncome(target)
+                    : store.trashPayment(target.id));
                   setSheet(null);
                   show('Çöp kutusuna taşındı');
                 }
@@ -423,6 +459,7 @@ export function App() {
 
       <DeferSheet
         occurrence={deferring}
+        income={!!deferring && categoryKind(deferring.payment.category) === 'income'}
         onClose={() => setDeferring(null)}
         onDefer={async (to) => {
           if (deferring) {

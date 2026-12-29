@@ -10,6 +10,7 @@
  * UI yalnızca bu arayüzü bilir.
  */
 import type { NumberChange } from '../domain/numbering';
+import { categoryKind } from '../domain/category';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
 import type { VaultData, VaultStore } from './vault';
 
@@ -20,6 +21,8 @@ export interface BackupData {
   version: 1;
   exportedAt: string;
   payments: Payment[];
+  /** Gelirler. 1.5.0 öncesi yedeklerde yoktur. */
+  incomes?: Payment[];
   overrides: Override[];
   contacts: Contact[];
   settings: Settings;
@@ -40,6 +43,48 @@ export function keepDeviceSettings(incoming: Settings, current: Settings): Setti
   };
 }
 
+/**
+ * Gelir bilmeyen eski bir yedek "yerine koy" ile yüklenirken eldeki gelirler
+ * ve onların "alındı" işaretleri yerinde kalır; yedek onları hiç tutmamıştı.
+ */
+export function replacedRecords(
+  data: BackupData,
+  current: { incomes: Payment[]; overrides: Override[] },
+): { incomes: Payment[]; overrides: Override[] } {
+  if (data.incomes) return { incomes: data.incomes, overrides: data.overrides };
+  const ids = new Set(current.incomes.map((i) => i.id));
+  return {
+    incomes: current.incomes,
+    overrides: [...data.overrides, ...current.overrides.filter((o) => ids.has(o.paymentId))],
+  };
+}
+
+/** Aynı sebeple eski yedeğin ayarları gelir kategorilerini silmez. */
+export function importedSettings(data: BackupData, current: Settings): Settings {
+  const { settings } = data;
+  if (data.incomes || !settings) return settings;
+  const income = (id: string) => categoryKind(id) === 'income';
+  // Yedekte zaten bulunan gelir kategorisi listede iki kez çıkmasın
+  const known = new Set((settings.customCategories ?? []).map((c) => c.id));
+  return {
+    ...settings,
+    customCategories: [
+      ...(settings.customCategories ?? []),
+      ...current.customCategories.filter((c) => income(c.id) && !known.has(c.id)),
+    ],
+    categoryNames: {
+      ...settings.categoryNames,
+      ...Object.fromEntries(Object.entries(current.categoryNames).filter(([id]) => income(id))),
+    },
+    hiddenCategories: [
+      ...new Set([
+        ...(settings.hiddenCategories ?? []),
+        ...current.hiddenCategories.filter(income),
+      ]),
+    ],
+  };
+}
+
 export interface Repository {
   /** Depoyu hazırlar (şema/dosya oluşturma). */
   init(): Promise<void>;
@@ -56,6 +101,16 @@ export interface Repository {
   purgePayment(id: string): Promise<void>;
   /** Süresi dolmuş çöp kayıtlarını temizler, silinen sayısını döner. */
   purgeExpiredTrash(olderThanDays?: number): Promise<number>;
+
+  /**
+   * Gelirler ödemelerle aynı biçimdedir ama ayrı durur: aynı hesabı kullanan
+   * eski bir sürüm geliri ödenecek borç gibi göstermesin. Çöptekiler de döner.
+   */
+  listIncomes(): Promise<Payment[]>;
+  getIncome(id: string): Promise<Payment | undefined>;
+  saveIncome(income: Payment): Promise<void>;
+  /** Kalıcı siler — "alındı" işaretleri de gider. */
+  purgeIncome(id: string): Promise<void>;
 
   listOverrides(from?: ISODate, to?: ISODate): Promise<Override[]>;
   saveOverride(override: Override): Promise<void>;

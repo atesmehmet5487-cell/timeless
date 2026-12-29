@@ -10,12 +10,20 @@ import * as D from '../domain/date';
 import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
-import { keepDeviceSettings, TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import {
+  importedSettings,
+  keepDeviceSettings,
+  replacedRecords,
+  TRASH_RETENTION_DAYS,
+  type BackupData,
+  type Repository,
+} from './repo';
 import { VaultExistsError, type VaultData, type VaultStore } from './vault';
 
 interface RawDatabase {
   version: 1;
   payments: Payment[];
+  incomes: Payment[];
   overrides: Override[];
   contacts: Contact[];
   settings: Settings | null;
@@ -62,6 +70,7 @@ export class ElectronRepository implements Repository {
       this.cache = {
         version: 1,
         payments: data.payments ?? [],
+        incomes: data.incomes ?? [],
         overrides: data.overrides ?? [],
         contacts: data.contacts ?? [],
         settings: data.settings ?? null,
@@ -136,14 +145,38 @@ export class ElectronRepository implements Repository {
     const cutoff = new Date(Date.now() - olderThanDays * 86400000).toISOString();
     let removed = 0;
     await this.save((data) => {
-      const expired = data.payments.filter((p) => p.deletedAt && p.deletedAt < cutoff);
+      const expired = [...data.payments, ...data.incomes].filter(
+        (p) => p.deletedAt && p.deletedAt < cutoff,
+      );
       removed = expired.length;
       if (removed === 0) return;
       const ids = new Set(expired.map((p) => p.id));
       data.payments = data.payments.filter((p) => !ids.has(p.id));
+      data.incomes = data.incomes.filter((p) => !ids.has(p.id));
       data.overrides = data.overrides.filter((o) => !ids.has(o.paymentId));
     });
     return removed;
+  }
+
+  async listIncomes(): Promise<Payment[]> {
+    return [...(await this.load()).incomes];
+  }
+
+  async getIncome(id: string): Promise<Payment | undefined> {
+    return (await this.load()).incomes.find((i) => i.id === id);
+  }
+
+  async saveIncome(income: Payment): Promise<void> {
+    await this.save((data) => {
+      data.incomes = mergeById(data.incomes, [income]);
+    });
+  }
+
+  async purgeIncome(id: string): Promise<void> {
+    await this.save((data) => {
+      data.incomes = data.incomes.filter((i) => i.id !== id);
+      data.overrides = data.overrides.filter((o) => o.paymentId !== id);
+    });
   }
 
   async listOverrides(from?: ISODate, to?: ISODate): Promise<Override[]> {
@@ -219,6 +252,7 @@ export class ElectronRepository implements Repository {
       version: 1,
       exportedAt: new Date().toISOString(),
       payments: data.payments,
+      incomes: data.incomes,
       overrides: data.overrides,
       contacts: data.contacts,
       settings: { ...DEFAULT_SETTINGS, ...data.settings },
@@ -228,18 +262,19 @@ export class ElectronRepository implements Repository {
   async importAll(incoming: BackupData, mode: 'replace' | 'merge'): Promise<void> {
     await this.save((data) => {
       if (mode === 'replace') {
+        const { incomes, overrides } = replacedRecords(incoming, data);
         data.payments = [...incoming.payments];
-        data.overrides = [...incoming.overrides];
+        data.incomes = [...incomes];
+        data.overrides = [...overrides];
         data.contacts = [...incoming.contacts];
       } else {
         data.payments = mergeById(data.payments, incoming.payments);
+        data.incomes = mergeById(data.incomes, incoming.incomes ?? []);
         data.overrides = mergeById(data.overrides, incoming.overrides);
         data.contacts = mergeById(data.contacts, incoming.contacts);
       }
-      data.settings = keepDeviceSettings(incoming.settings, {
-        ...DEFAULT_SETTINGS,
-        ...data.settings,
-      });
+      const current = { ...DEFAULT_SETTINGS, ...data.settings };
+      data.settings = keepDeviceSettings(importedSettings(incoming, current), current);
     });
   }
 }

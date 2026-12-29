@@ -5,7 +5,14 @@ import * as D from '../domain/date';
 import type { NumberChange } from '../domain/numbering';
 import { DEFAULT_SETTINGS } from '../domain/types';
 import type { Contact, ISODate, Override, Payment, Settings } from '../domain/types';
-import { keepDeviceSettings, TRASH_RETENTION_DAYS, type BackupData, type Repository } from './repo';
+import {
+  importedSettings,
+  keepDeviceSettings,
+  replacedRecords,
+  TRASH_RETENTION_DAYS,
+  type BackupData,
+  type Repository,
+} from './repo';
 import { VaultExistsError, type VaultEntry, type VaultMeta, type VaultStore } from './vault';
 
 interface VaultMetaRow {
@@ -20,6 +27,7 @@ interface SettingsRow {
 
 class TimelessDB extends Dexie {
   payments!: EntityTable<Payment, 'id'>;
+  incomes!: EntityTable<Payment, 'id'>;
   overrides!: EntityTable<Override, 'id'>;
   contacts!: EntityTable<Contact, 'id'>;
   settings!: EntityTable<SettingsRow, 'key'>;
@@ -35,6 +43,7 @@ class TimelessDB extends Dexie {
       settings: 'key',
     });
     this.version(2).stores({ vaultMeta: 'key', vaultEntries: 'id' });
+    this.version(3).stores({ incomes: 'id' });
   }
 }
 
@@ -108,11 +117,31 @@ export class DexieRepository implements Repository {
 
   async purgeExpiredTrash(olderThanDays = TRASH_RETENTION_DAYS): Promise<number> {
     const cutoff = new Date(Date.now() - olderThanDays * 86400000).toISOString();
-    const expired = await this.db.payments
-      .filter((p) => !!p.deletedAt && p.deletedAt < cutoff)
-      .toArray();
+    const old = (p: Payment) => !!p.deletedAt && p.deletedAt < cutoff;
+    const expired = await this.db.payments.filter(old).toArray();
+    const incomes = await this.db.incomes.filter(old).toArray();
     for (const p of expired) await this.purgePayment(p.id);
-    return expired.length;
+    for (const i of incomes) await this.purgeIncome(i.id);
+    return expired.length + incomes.length;
+  }
+
+  listIncomes(): Promise<Payment[]> {
+    return this.db.incomes.toArray();
+  }
+
+  getIncome(id: string): Promise<Payment | undefined> {
+    return this.db.incomes.get(id);
+  }
+
+  async saveIncome(income: Payment): Promise<void> {
+    await this.db.incomes.put(income);
+  }
+
+  async purgeIncome(id: string): Promise<void> {
+    await this.db.transaction('rw', this.db.incomes, this.db.overrides, async () => {
+      await this.db.overrides.where('paymentId').equals(id).delete();
+      await this.db.incomes.delete(id);
+    });
   }
 
   async listOverrides(from?: ISODate, to?: ISODate): Promise<Override[]> {
@@ -167,30 +196,47 @@ export class DexieRepository implements Repository {
   }
 
   async exportAll(): Promise<BackupData> {
-    const [payments, overrides, contacts, settings] = await Promise.all([
+    const [payments, incomes, overrides, contacts, settings] = await Promise.all([
       this.db.payments.toArray(),
+      this.db.incomes.toArray(),
       this.db.overrides.toArray(),
       this.db.contacts.toArray(),
       this.getSettings(),
     ]);
-    return { version: 1, exportedAt: new Date().toISOString(), payments, overrides, contacts, settings };
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      payments,
+      incomes,
+      overrides,
+      contacts,
+      settings,
+    };
   }
 
   async importAll(data: BackupData, mode: 'replace' | 'merge'): Promise<void> {
-    const settings = keepDeviceSettings(data.settings, await this.getSettings());
+    const current = await this.getSettings();
+    const settings = keepDeviceSettings(importedSettings(data, current), current);
     await this.db.transaction(
       'rw',
-      [this.db.payments, this.db.overrides, this.db.contacts, this.db.settings],
+      [this.db.payments, this.db.incomes, this.db.overrides, this.db.contacts, this.db.settings],
       async () => {
+        let { incomes = [], overrides } = data;
         if (mode === 'replace') {
+          ({ incomes, overrides } = replacedRecords(data, {
+            incomes: await this.db.incomes.toArray(),
+            overrides: await this.db.overrides.toArray(),
+          }));
           await Promise.all([
             this.db.payments.clear(),
+            this.db.incomes.clear(),
             this.db.overrides.clear(),
             this.db.contacts.clear(),
           ]);
         }
         await this.db.payments.bulkPut(data.payments);
-        await this.db.overrides.bulkPut(data.overrides);
+        await this.db.incomes.bulkPut(incomes);
+        await this.db.overrides.bulkPut(overrides);
         await this.db.contacts.bulkPut(data.contacts);
         await this.db.settings.put({ key: 'settings', value: settings });
       },

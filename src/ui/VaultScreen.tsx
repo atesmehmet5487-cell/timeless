@@ -8,7 +8,6 @@ import { useEffect, useState } from 'react';
 import {
   changeVaultPassword,
   createVault,
-  MIN_VAULT_PASSWORD,
   openSecret,
   openVault,
   sealSecret,
@@ -16,6 +15,14 @@ import {
   type VaultMeta,
   type VaultSecret,
 } from '../services/vault';
+import {
+  DEFAULT_GENERATOR,
+  generatePassword,
+  isStrongPassword,
+  passwordRules,
+  passwordStrength,
+  type GeneratorOptions,
+} from '../services/password';
 import type { Store } from '../store';
 import { Button, EmptyState, Field, inputClass, Sheet } from './components';
 
@@ -36,7 +43,12 @@ function errorText(error: unknown): string {
 
 export function VaultScreen({ store, onToast }: { store: Store; onToast: Toast }) {
   const { meta } = store.vault;
-  const [open, setOpen] = useState<{ vaultId: string; key: CryptoKey } | null>(null);
+  const [open, setOpen] = useState<{
+    vaultId: string;
+    key: CryptoKey;
+    /** Kasa eski kuralla kurulmuş, şifresi zayıf. Şifrenin kendisi tutulmaz. */
+    weak: boolean;
+  } | null>(null);
   // Kasa başka cihazda sıfırlandıysa eldeki anahtar artık geçersizdir
   const key = open && open.vaultId === meta?.id ? open.key : null;
 
@@ -74,7 +86,7 @@ export function VaultScreen({ store, onToast }: { store: Store; onToast: Toast }
         <CreateVault
           store={store}
           onCreated={(vaultId, created) => {
-            setOpen({ vaultId, key: created });
+            setOpen({ vaultId, key: created, weak: false });
             onToast('Kasa kuruldu');
           }}
         />
@@ -83,13 +95,15 @@ export function VaultScreen({ store, onToast }: { store: Store; onToast: Toast }
           store={store}
           meta={meta}
           onToast={onToast}
-          onOpen={(opened) => setOpen({ vaultId: meta.id, key: opened })}
+          onOpen={(opened, weak) => setOpen({ vaultId: meta.id, key: opened, weak })}
         />
       ) : (
         <VaultList
           store={store}
           meta={meta}
           vaultKey={key}
+          weak={!!open?.weak}
+          onChanged={() => setOpen((o) => o && { ...o, weak: false })}
           onLock={() => setOpen(null)}
           onToast={onToast}
         />
@@ -123,10 +137,21 @@ function PasswordInput({
 
 /** Yeni şifre + tekrarı; sorun varsa metnini, yoksa null döner. */
 function newPasswordProblem(password: string, again: string): string | null {
-  if (password.length < MIN_VAULT_PASSWORD) {
-    return `Kasa şifresi en az ${MIN_VAULT_PASSWORD} karakter olmalı.`;
-  }
+  if (!isStrongPassword(password)) return 'Şifre listedeki kuralların hepsine uymalı.';
   return password === again ? null : 'İki şifre birbirini tutmuyor.';
+}
+
+/** Kurallar yazdıkça tek tek yeşile döner. */
+function RuleList({ password }: { password: string }) {
+  return (
+    <ul className="mb-3.5 space-y-1 text-xs">
+      {passwordRules(password).map((rule) => (
+        <li key={rule.label} className={rule.ok ? 'text-ok' : 'text-muted'}>
+          {rule.ok ? '✓' : '○'} {rule.label}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function ErrorLine({ text }: { text: string | null }) {
@@ -177,6 +202,7 @@ function CreateVault({
       <Field label="Kasa şifresi">
         <PasswordInput value={password} onChange={setPassword} isNew />
       </Field>
+      <RuleList password={password} />
       <Field label="Kasa şifresi (tekrar)">
         <PasswordInput value={again} onChange={setAgain} isNew />
       </Field>
@@ -199,7 +225,7 @@ function Unlock({
 }: {
   store: Store;
   meta: VaultMeta;
-  onOpen: (key: CryptoKey) => void;
+  onOpen: (key: CryptoKey, weak: boolean) => void;
   onToast: Toast;
 }) {
   const [password, setPassword] = useState('');
@@ -213,7 +239,7 @@ function Unlock({
     try {
       const key = await openVault(meta, password);
       if (key) {
-        onOpen(key);
+        onOpen(key, !isStrongPassword(password));
         return;
       }
       setError('Kasa şifresi yanlış.');
@@ -301,12 +327,17 @@ function VaultList({
   store,
   meta,
   vaultKey,
+  weak,
+  onChanged,
   onLock,
   onToast,
 }: {
   store: Store;
   meta: VaultMeta;
   vaultKey: CryptoKey;
+  weak: boolean;
+  /** Kasa şifresi yenilendi. */
+  onChanged: () => void;
   onLock: () => void;
   onToast: Toast;
 }) {
@@ -364,6 +395,18 @@ function VaultList({
           🔒 Kilitle
         </Button>
       </div>
+
+      {weak && (
+        <div className="flex items-center gap-3 rounded-xl bg-warn-soft p-3">
+          <p className="min-w-0 flex-1 text-xs text-ink-soft">
+            <b className="text-warn">Kasa şifren zayıf.</b> Kolay tahmin edilebilir; harf, rakam ve
+            işaret içeren daha uzun bir şifre seç. Kayıtların silinmez.
+          </p>
+          <Button size="sm" variant="primary" onClick={() => setChanging(true)}>
+            Değiştir
+          </Button>
+        </div>
+      )}
 
       <Button variant="primary" size="lg" full onClick={() => setEditing({ initial: EMPTY })}>
         + Şifre ekle
@@ -428,6 +471,7 @@ function VaultList({
           store={store}
           meta={meta}
           onClose={() => setChanging(false)}
+          onChanged={onChanged}
           onToast={onToast}
         />
       )}
@@ -450,7 +494,14 @@ function SecretCard({
       <p className="font-medium break-words">{item.title}</p>
       {item.username && <p className="mt-1 text-sm break-all text-ink-soft">{item.username}</p>}
       {item.password && (
-        <p className="mt-1 font-mono text-sm break-all">{shown ? item.password : '••••••••'}</p>
+        <p className="mt-1 font-mono text-sm break-all">
+          {shown ? item.password : '••••••••'}
+          {passwordStrength(item.password) === 'zayıf' && (
+            <span className="ml-2 rounded-md bg-warn-soft px-1.5 py-0.5 font-sans text-[11px] text-warn">
+              zayıf
+            </span>
+          )}
+        </p>
       )}
       {item.note && (
         <p className="mt-1 text-xs break-words whitespace-pre-wrap text-muted">
@@ -546,6 +597,7 @@ function SecretSheet({
             onChange={(e) => set({ password: e.target.value })}
           />
         </Field>
+        <PasswordTools password={form.password} onGenerate={(password) => set({ password })} />
         <Field label="Not (isteğe bağlı)">
           <textarea
             className={inputClass}
@@ -574,14 +626,79 @@ function SecretSheet({
   );
 }
 
+const STRENGTH_STYLE = {
+  zayıf: { bar: 'w-1/3 bg-danger', text: 'text-danger' },
+  orta: { bar: 'w-2/3 bg-warn', text: 'text-warn' },
+  güçlü: { bar: 'w-full bg-ok', text: 'text-ok' },
+} as const;
+
+/** Yazılan şifrenin gücü ve rastgele güçlü şifre üretme. */
+function PasswordTools({
+  password,
+  onGenerate,
+}: {
+  password: string;
+  onGenerate: (password: string) => void;
+}) {
+  const [options, setOptions] = useState<GeneratorOptions>(DEFAULT_GENERATOR);
+  const strength = passwordStrength(password);
+  const none = !options.letters && !options.digits && !options.symbols;
+  const kinds = [
+    ['letters', 'Harf'],
+    ['digits', 'Rakam'],
+    ['symbols', 'İşaret'],
+  ] as const;
+
+  return (
+    <div className="mb-3.5 space-y-3 rounded-xl border border-line p-3">
+      {password && (
+        <div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+            <div className={`h-full rounded-full ${STRENGTH_STYLE[strength].bar}`} />
+          </div>
+          <p className={`mt-1 text-xs ${STRENGTH_STYLE[strength].text}`}>Bu şifre {strength}</p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        {kinds.map(([key, label]) => (
+          <label key={key} className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={options[key]}
+              onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      <label className="flex items-center gap-3 text-xs text-ink-soft">
+        <span className="tnum shrink-0">Uzunluk: {options.length}</span>
+        <input
+          type="range"
+          className="min-w-0 flex-1"
+          min={12}
+          max={32}
+          value={options.length}
+          onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
+        />
+      </label>
+      <Button full disabled={none} onClick={() => onGenerate(generatePassword(options))}>
+        🎲 Güçlü şifre üret
+      </Button>
+    </div>
+  );
+}
+
 function ChangePasswordSheet({
   store,
   meta,
+  onChanged,
   onClose,
   onToast,
 }: {
   store: Store;
   meta: VaultMeta;
+  onChanged: () => void;
   onClose: () => void;
   onToast: Toast;
 }) {
@@ -601,6 +718,7 @@ function ChangePasswordSheet({
       if (next) {
         await store.repo.vault.saveMeta(next);
         await store.reload();
+        onChanged();
         onClose();
         onToast('Kasa şifresi değişti');
         return;
@@ -626,6 +744,7 @@ function ChangePasswordSheet({
         <Field label="Yeni kasa şifresi">
           <PasswordInput value={password} onChange={setPassword} isNew />
         </Field>
+        <RuleList password={password} />
         <Field label="Yeni kasa şifresi (tekrar)">
           <PasswordInput value={again} onChange={setAgain} isNew />
         </Field>

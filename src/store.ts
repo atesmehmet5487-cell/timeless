@@ -31,6 +31,8 @@ export interface StoreState {
   ready: boolean;
   today: ISODate;
   payments: Payment[];
+  /** Gelirler (çöptekiler dahil); ödemelerden ayrı listedir. */
+  incomes: Payment[];
   overrides: Override[];
   contacts: Contact[];
   settings: Settings;
@@ -58,6 +60,7 @@ export function useStore() {
     ready: false,
     today: D.today(),
     payments: [],
+    incomes: [],
     overrides: [],
     contacts: [],
     settings: DEFAULT_SETTINGS,
@@ -67,8 +70,9 @@ export function useStore() {
   const reload = useCallback(async () => {
     // Çöp kutusu ve arşiv ekranları da bu listeden beslenir; ayıklama
     // domain/schedule.activePayments içinde yapılır.
-    const [stored, overrides, contacts, settings, vault] = await Promise.all([
+    const [stored, incomes, overrides, contacts, settings, vault] = await Promise.all([
       repo.listPayments({ includeArchived: true, includeDeleted: true }),
+      repo.listIncomes(),
       repo.listOverrides(),
       repo.listContacts(),
       repo.getSettings(),
@@ -88,6 +92,7 @@ export function useStore() {
       ready: true,
       today: D.today(),
       payments,
+      incomes,
       overrides,
       contacts,
       settings,
@@ -131,8 +136,8 @@ export function useStore() {
           setVaultConflict(conflict);
           if (result.moved) {
             setCloudNotice(
-              result.payments > 0
-                ? `Bu cihazdaki ${result.payments} kayıt buluta taşındı`
+              result.payments + result.incomes > 0
+                ? `Bu cihazdaki ${result.payments + result.incomes} kayıt buluta taşındı`
                 : 'Bu cihazdaki işaretlemeler buluta taşındı',
             );
           }
@@ -239,17 +244,25 @@ export function useStore() {
 
   /** Kaydı değiştirir ve önceki hâlini geri alma listesine koyar. */
   const changePayment = useCallback(
-    async (id: string, action: string, gone: boolean, change: () => Promise<void>) => {
+    async (
+      id: string,
+      action: string,
+      gone: boolean,
+      change: () => Promise<void>,
+      income = false,
+    ) => {
+      const read = () => (income ? repo.getIncome(id) : repo.getPayment(id));
       // Kopya: Windows deposu nesneyi yerinde değiştiriyor
-      const before = structuredClone(await repo.getPayment(id));
+      const before = structuredClone(await read());
       await change();
-      const after = await repo.getPayment(id);
+      const after = await read();
       if (before && after) {
         const label = `"${before.title}" ${action}`;
         const entry: UndoEntry = {
           kind: 'payment',
           label,
           paymentId: id,
+          income,
           before,
           after: paymentStamp(after),
           gone,
@@ -294,6 +307,60 @@ export function useStore() {
     [repo, reload],
   );
 
+  const addIncome = useCallback(
+    async (input: NewPaymentInput) => {
+      await repo.saveIncome(createPayment(input, state.settings));
+      await reload();
+    },
+    [repo, reload, state.settings],
+  );
+
+  const updateIncome = useCallback(
+    (income: Payment) =>
+      changePayment(
+        income.id,
+        'düzenlendi',
+        false,
+        () => repo.saveIncome({ ...income, updatedAt: new Date().toISOString() }),
+        true,
+      ),
+    [repo, changePayment],
+  );
+
+  const trashIncome = useCallback(
+    (income: Payment) => {
+      const now = new Date().toISOString();
+      return changePayment(
+        income.id,
+        'silindi',
+        true,
+        () => repo.saveIncome({ ...income, deletedAt: now, updatedAt: now }),
+        true,
+      );
+    },
+    [repo, changePayment],
+  );
+
+  const restoreIncome = useCallback(
+    async (income: Payment) => {
+      await repo.saveIncome({
+        ...income,
+        deletedAt: undefined,
+        updatedAt: new Date().toISOString(),
+      });
+      await reload();
+    },
+    [repo, reload],
+  );
+
+  const purgeIncome = useCallback(
+    async (id: string) => {
+      await repo.purgeIncome(id);
+      await reload();
+    },
+    [repo, reload],
+  );
+
   /** Müdahaleyi değiştirir ve önceki hâlini geri alma listesine koyar. */
   const changeOverride = useCallback(
     async (occurrence: Occurrence, action: string, change: () => Promise<void>) => {
@@ -325,13 +392,25 @@ export function useStore() {
     [undoStack],
   );
 
+  /** Geri alma etiketinde "ödendi" mi "alındı" mı yazılacağı. */
+  const isIncome = useCallback(
+    (id: string) => state.incomes.some((i) => i.id === id),
+    [state.incomes],
+  );
+
   /** Bir örneği ödendi/ertelendi/atlandı olarak işaretler. */
   const setOccurrenceStatus = useCallback(
     (occurrence: Occurrence, patch: Parameters<typeof makeOverride>[1]) =>
-      changeOverride(occurrence, patch.status === 'deferred' ? 'ertelendi' : 'ödendi yapıldı', () =>
-        repo.saveOverride(makeOverride(occurrence, patch)),
+      changeOverride(
+        occurrence,
+        patch.status === 'deferred'
+          ? 'ertelendi'
+          : isIncome(occurrence.paymentId)
+            ? 'alındı yapıldı'
+            : 'ödendi yapıldı',
+        () => repo.saveOverride(makeOverride(occurrence, patch)),
       ),
-    [repo, changeOverride],
+    [repo, changeOverride, isIncome],
   );
 
   /** Müdahaleyi tamamen kaldırır — kalem "bekliyor" haline döner. */
@@ -339,9 +418,13 @@ export function useStore() {
     async (occurrence: Occurrence) => {
       const { override } = occurrence;
       if (!override) return;
-      await changeOverride(occurrence, 'ödenmedi yapıldı', () => repo.deleteOverride(override.id));
+      await changeOverride(
+        occurrence,
+        isIncome(occurrence.paymentId) ? 'alınmadı yapıldı' : 'ödenmedi yapıldı',
+        () => repo.deleteOverride(override.id),
+      );
     },
-    [repo, changeOverride],
+    [repo, changeOverride, isIncome],
   );
 
   const saveContact = useCallback(
@@ -381,6 +464,13 @@ export function useStore() {
     [state.payments, state.overrides, state.today],
   );
 
+  /** Bir aralıktaki gelirler. */
+  const incomeRangeFor = useCallback(
+    (from: ISODate, to: ISODate) =>
+      buildOccurrences(state.incomes, state.overrides, from, to, state.today),
+    [state.incomes, state.overrides, state.today],
+  );
+
   /**
    * Bu cihazda kalmış kayıtları buluta yükler.
    *
@@ -393,7 +483,7 @@ export function useStore() {
    * vermez.
    */
   const uploadDeviceRecords = useCallback(async () => {
-    if (mode !== 'cloud') return { payments: 0, overrides: 0, contacts: 0 };
+    if (mode !== 'cloud') return { payments: 0, incomes: 0, overrides: 0, contacts: 0 };
     const moved = await migrateLocalToCloud(getLocalRepository(), repo);
     await reload();
     return moved;
@@ -430,6 +520,12 @@ export function useStore() {
     trashPayment,
     restorePayment,
     purgePayment,
+    addIncome,
+    updateIncome,
+    trashIncome,
+    restoreIncome,
+    purgeIncome,
+    incomeRangeFor,
     setOccurrenceStatus,
     clearOccurrenceStatus,
     saveContact,
