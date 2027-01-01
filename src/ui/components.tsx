@@ -1,6 +1,8 @@
 /** Ortak küçük bileşenler. */
 import type { ReactNode } from 'react';
+import type { EntryKind } from '../domain/category';
 import { useBack } from '../services/back';
+import { Icon } from './icons';
 
 export function Button({
   children,
@@ -14,7 +16,7 @@ export function Button({
 }: {
   children: ReactNode;
   onClick?: () => void;
-  variant?: 'primary' | 'ghost' | 'danger' | 'income' | 'quiet';
+  variant?: 'primary' | 'ghost' | 'danger' | 'quiet';
   size?: 'sm' | 'md' | 'lg';
   disabled?: boolean;
   type?: 'button' | 'submit';
@@ -23,10 +25,9 @@ export function Button({
   title?: string;
 }) {
   const variants = {
-    primary: 'bg-accent text-white hover:brightness-105 active:brightness-95 shadow-sm',
-    income: 'bg-income text-white hover:brightness-105 active:brightness-95 shadow-sm',
-    danger: 'bg-danger-soft text-danger hover:brightness-97',
-    ghost: 'bg-surface-2 text-ink-soft hover:text-ink',
+    primary: 'bg-accent text-white hover:brightness-105 active:brightness-95 kabarik-k',
+    danger: 'bg-danger-soft text-danger hover:brightness-97 kabarik-k',
+    ghost: 'bg-surface text-ink-soft hover:text-ink kabarik-k enabled:active:basik',
     quiet: 'text-ink-soft hover:bg-surface-2',
   };
   const sizes = {
@@ -43,6 +44,35 @@ export function Button({
       className={`${variants[variant]} ${sizes[size]} ${full ? 'w-full' : ''} rounded-xl font-medium transition disabled:cursor-not-allowed disabled:opacity-40`}
     >
       {children}
+    </button>
+  );
+}
+
+/** "Gelir ekle" / "Ödeme ekle": zeminden kabarır, basınca gömülür; rengi artı simgesi taşır. */
+export function AddButton({
+  kind,
+  onClick,
+  children,
+}: {
+  kind: EntryKind;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="kabarik-k active:basik group flex w-full items-center justify-center gap-2.5 whitespace-nowrap rounded-2xl bg-surface px-4 py-2.5 text-[15px] font-semibold text-ink transition max-[479px]:gap-1.5 max-[479px]:px-1.5"
+    >
+      <span
+        aria-hidden
+        className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-white transition group-hover:scale-110 max-[479px]:h-6 max-[479px]:w-6 ${
+          kind === 'income' ? 'bg-income' : 'bg-accent'
+        }`}
+      >
+        <Icon name="plus" className="h-4 w-4" />
+      </span>
+      <span>{children}</span>
     </button>
   );
 }
@@ -97,7 +127,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 
 export const inputClass =
-  'w-full rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-sm text-ink outline-none transition focus:border-accent focus:bg-surface';
+  'w-full basik rounded-xl border border-line bg-surface px-3 py-2.5 text-sm text-ink outline-none transition focus:border-accent';
 
 export function EmptyState({
   icon,

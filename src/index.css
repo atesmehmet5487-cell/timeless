@@ -1,5 +1,6 @@
 /*
- * Tasarım: üstte kompakt ay takvimi, altında o günün listesi.
+ * Tasarım: üstte kompakt ay takvimi, altında o günün listesi; yüzeyler zeminle
+ * aynı renkte, derinliği kabartma gölgeleri verir (bkz. en alttaki bölüm).
  * Açık tema esas; cihaz koyu temadaysa değişkenler koyuya döner.
  * Font uygulamayla birlikte paketlenir — APK ve masaüstü çevrimdışı çalışır.
  */
@@ -8,51 +9,53 @@
 
 @theme {
   /* Yüzeyler */
-  --color-canvas: #f4f5f7;
-  --color-surface: #ffffff;
-  --color-surface-2: #f0f2f5;
-  --color-line: #e3e6ea;
+  --color-canvas: #e6ebf2;
+  --color-surface: #e6ebf2;
+  --color-surface-2: #dce3ec;
+  --color-line: #cfd7e3;
 
   /* Metin */
-  --color-ink: #131720;
-  --color-ink-soft: #5b6472;
-  --color-muted: #8a93a2;
+  --color-ink: #1b2536;
+  --color-ink-soft: #48546b;
+  --color-muted: #566279;
 
   /* Anlam renkleri */
-  --color-accent: #2f6bff;
+  --color-accent: #2159dc;
   --color-accent-soft: #e8efff;
-  --color-ok: #12a150;
-  --color-ok-soft: #e4f6ec;
-  --color-warn: #c47a05;
-  --color-warn-soft: #fdf1dc;
-  --color-danger: #d92d20;
-  --color-danger-soft: #fdeceb;
+  --color-ok: #04694c;
+  --color-ok-soft: #cde0df;
+  --color-warn: #8a4200;
+  --color-warn-soft: #ecdfd3;
+  --color-danger: #bd1c1c;
+  --color-danger-soft: #ecd5d8;
   /* "Gelir ekle" düğmesi; seçilen renge ve temaya göre aşağıda değişir */
   --color-income: #22a957;
 
   --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
-  --radius-card: 16px;
+  --radius-card: 20px;
 }
 
+/* @theme koşula bağlanamaz; koyu değerler bu yüzden :root'a yazılır */
 @media (prefers-color-scheme: dark) {
-  @theme {
-    --color-canvas: #0e1116;
-    --color-surface: #171b22;
-    --color-surface-2: #1f242d;
-    --color-line: #2a3039;
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --color-canvas: #1e2836;
+    --color-surface: #1e2836;
+    --color-surface-2: #283447;
+    --color-line: #34425a;
 
-    --color-ink: #eef1f6;
-    --color-ink-soft: #a9b2c0;
-    --color-muted: #79828f;
+    --color-ink: #f1f5f9;
+    --color-ink-soft: #c0cadb;
+    --color-muted: #a5b2c7;
 
     --color-accent: #5b8cff;
     --color-accent-soft: #1c2740;
-    --color-ok: #35c07a;
-    --color-ok-soft: #142a1f;
-    --color-warn: #e0a33a;
-    --color-warn-soft: #2c2314;
-    --color-danger: #f87171;
-    --color-danger-soft: #2e1a1a;
+    --color-ok: #3fcb8e;
+    --color-ok-soft: #234041;
+    --color-warn: #fbbf5a;
+    --color-warn-soft: #3d3a39;
+    --color-danger: #ff9292;
+    --color-danger-soft: #443642;
   }
 }
 
@@ -95,10 +98,10 @@ body {
 
 /* Telefon çentiği / alt çubuk */
 .safe-top {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: max(env(safe-area-inset-top, 0px), 10px);
 }
 .safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
 }
 
 /* Odak halkası — klavyeyle gezerken görünür, faryeyle değil */
@@ -120,41 +123,43 @@ body {
 
 /* Elle koyu seçilirse */
 :root[data-theme='dark'] {
-  --color-canvas: #0e1116;
-  --color-surface: #171b22;
-  --color-surface-2: #1f242d;
-  --color-line: #2a3039;
-  --color-ink: #eef1f6;
-  --color-ink-soft: #a9b2c0;
-  --color-muted: #79828f;
-  --color-ok: #35c07a;
-  --color-ok-soft: #142a1f;
-  --color-warn: #e0a33a;
-  --color-warn-soft: #2c2314;
-  --color-danger: #f87171;
-  --color-danger-soft: #2e1a1a;
+  color-scheme: dark;
+  --color-canvas: #1e2836;
+  --color-surface: #1e2836;
+  --color-surface-2: #283447;
+  --color-line: #34425a;
+  --color-ink: #f1f5f9;
+  --color-ink-soft: #c0cadb;
+  --color-muted: #a5b2c7;
+  --color-ok: #3fcb8e;
+  --color-ok-soft: #234041;
+  --color-warn: #fbbf5a;
+  --color-warn-soft: #3d3a39;
+  --color-danger: #ff9292;
+  --color-danger-soft: #443642;
 }
 
 /* Elle açık seçilirse — cihaz koyu olsa bile açık kalsın */
 :root[data-theme='light'] {
-  --color-canvas: #f4f5f7;
-  --color-surface: #ffffff;
-  --color-surface-2: #f0f2f5;
-  --color-line: #e3e6ea;
-  --color-ink: #131720;
-  --color-ink-soft: #5b6472;
-  --color-muted: #8a93a2;
-  --color-ok: #12a150;
-  --color-ok-soft: #e4f6ec;
-  --color-warn: #c47a05;
-  --color-warn-soft: #fdf1dc;
-  --color-danger: #d92d20;
-  --color-danger-soft: #fdeceb;
+  color-scheme: light;
+  --color-canvas: #e6ebf2;
+  --color-surface: #e6ebf2;
+  --color-surface-2: #dce3ec;
+  --color-line: #cfd7e3;
+  --color-ink: #1b2536;
+  --color-ink-soft: #48546b;
+  --color-muted: #566279;
+  --color-ok: #04694c;
+  --color-ok-soft: #cde0df;
+  --color-warn: #8a4200;
+  --color-warn-soft: #ecdfd3;
+  --color-danger: #bd1c1c;
+  --color-danger-soft: #ecd5d8;
 }
 
 /* Vurgu renkleri — açık zemin tonları */
 :root[data-accent='mavi'] {
-  --color-accent: #2f6bff;
+  --color-accent: #2159dc;
 }
 :root[data-accent='yesil'] {
   --color-accent: #12a150;
@@ -245,4 +250,77 @@ body {
 }
 :root[data-theme='dark'] {
   --income-light: 8%;
+}
+
+/* ------------------------------------------------------------------ *
+ * Kabartma: kartlar ve düğmeler zeminden yükselir (kabarik), giriş
+ * alanları ve sekme yuvaları içeri gömülür (basik).
+ * --s1…--s5 grafik renkleridir; vurgu renginden etkilenmez.
+ * ------------------------------------------------------------------ */
+:root {
+  --golge: #c2cbd9;
+  --isik: #ffffff;
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #8592a8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --golge: #131a25;
+    --isik: #293649;
+    --s1: #338ced;
+    --s2: #e76624;
+    --s3: #00a888;
+    --s4: #d28e05;
+    --s5: #74839b;
+  }
+}
+:root[data-theme='dark'] {
+  --golge: #131a25;
+  --isik: #293649;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --s5: #74839b;
+}
+
+@utility kabarik {
+  box-shadow:
+    6px 6px 14px var(--golge),
+    -6px -6px 14px var(--isik);
+}
+@utility kabarik-k {
+  box-shadow:
+    3px 3px 7px var(--golge),
+    -3px -3px 7px var(--isik);
+}
+@utility basik {
+  box-shadow:
+    inset 3px 3px 6px var(--golge),
+    inset -3px -3px 6px var(--isik);
+}
+
+/* Bütün ekranlardaki kartlar */
+.bg-surface:is(.rounded-card, .rounded-2xl) {
+  box-shadow:
+    6px 6px 14px var(--golge),
+    -6px -6px 14px var(--isik);
+}
+.bg-surface.border-line:is(.rounded-card, .rounded-2xl) {
+  border-color: transparent;
+}
+/* Sekme yuvaları */
+.bg-surface-2.rounded-xl.p-1 {
+  background: var(--color-canvas);
+  box-shadow:
+    inset 3px 3px 6px var(--golge),
+    inset -3px -3px 6px var(--isik);
+}
+.bg-surface-2.rounded-xl.p-1 > .bg-surface.shadow-sm {
+  box-shadow:
+    3px 3px 7px var(--golge),
+    -3px -3px 7px var(--isik);
 }

@@ -25,6 +25,7 @@ import type { Occurrence } from '../domain/types';
 import type { Store } from '../store';
 import { sendDocument } from '../services/share';
 import { CategorySheet } from './CategorySheet';
+import { CategoryDonut, MonthlyColumns } from './Charts';
 import { Button, EmptyState } from './components';
 import { IncomeList } from './IncomeList';
 
@@ -88,7 +89,7 @@ export function ReportScreen({
             key={value}
             onClick={() => onChangeView(value)}
             className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
-              view === value ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-ink'
+              view === value ? 'bg-accent text-white kabarik-k' : 'text-muted hover:text-ink'
             }`}
           >
             {label}
@@ -106,7 +107,7 @@ export function ReportScreen({
               setAnchor(store.today);
             }}
             className={`flex-1 rounded-lg py-2 text-sm font-medium transition ${
-              kind === period ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'
+              kind === period ? 'bg-surface text-ink kabarik-k' : 'text-muted hover:text-ink'
             }`}
           >
             {PERIOD_LABELS[period]}
@@ -133,7 +134,7 @@ export function ReportScreen({
       </div>
 
       {view === 'summary' ? (
-        <SummaryView stats={stats} onOpen={setOpened} />
+        <SummaryView store={store} stats={stats} anchor={anchor} onOpen={setOpened} />
       ) : (
         <StatsView stats={stats[view]} kind={view} onOpen={setOpened} />
       )}
@@ -256,10 +257,14 @@ function StatsView({
 
 /** Gelir ile gider yan yana, altında net. */
 function SummaryView({
+  store,
   stats,
+  anchor,
   onOpen,
 }: {
+  store: Store;
   stats: CashflowStats;
+  anchor: string;
   onOpen: (item: CategoryStat) => void;
 }) {
   const { income, expense, currency, netActual, netExpected } = stats;
@@ -270,7 +275,8 @@ function SummaryView({
   const netTone = (value: number) => (value < 0 ? 'danger' : 'ok');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 lg:space-y-6">
+      <div className="space-y-4 lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0">
       <section className="rounded-card border border-line bg-surface p-4">
         <p className="text-xs text-muted">Net (alınan gelir − ödenen gider)</p>
         <p
@@ -288,6 +294,9 @@ function SummaryView({
           />
         </div>
       </section>
+      <CategoryDonut items={expense.byCategory} currency={currency} />
+      <MonthlyColumns store={store} kind={stats.kind} anchor={anchor} />
+      </div>
 
       <div className="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6 lg:space-y-0">
         {sides.map(({ kind, title, data, done, left }) => (
@@ -377,7 +386,7 @@ function CategoryBar({
       </div>
 
       {/* İnce çubuk: uzunluk büyüklüğü gösterir, uçları yuvarlatılmış */}
-      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-2">
+      <div className="basik mt-1.5 h-2.5 overflow-hidden rounded-full">
         <div
           className="h-full rounded-full bg-accent"
           style={{ width: `${Math.max(item.share * 100, 2)}%` }}

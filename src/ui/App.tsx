@@ -13,10 +13,11 @@ import { canExit } from '../services/exit';
 import { registerNotificationActions } from '../services/notify';
 import { speak, stopSpeaking, warmUpVoices } from '../services/tts';
 import { useStore } from '../store';
-import { Button } from './components';
+import { AddButton, Button } from './components';
 import { AuthSheet } from './AuthSheet';
 import { DeferSheet } from './DeferSheet';
 import { ExitSheet } from './ExitSheet';
+import { Icon, type IconName } from './icons';
 import { LicenseNotice, LicenseScreen } from './LicenseScreen';
 import { LockScreen } from './LockScreen';
 import { OccurrenceRow } from './OccurrenceRow';
@@ -33,6 +34,14 @@ import { VaultScreen } from './VaultScreen';
 
 type Tab = 'today' | 'payments' | 'report' | 'vault' | 'settings';
 
+const TABS: [Tab, string, IconName][] = [
+  ['today', 'Takvim', 'calendar'],
+  ['payments', 'Kayıtlar', 'list'],
+  ['report', 'Gelir/Gider', 'chart'],
+  ['vault', 'Şifreler', 'lock'],
+  ['settings', 'Ayarlar', 'settings'],
+];
+
 /** Üst bardaki hızlı eylem simgesi. */
 function IconButton({
   children,
@@ -48,7 +57,7 @@ function IconButton({
       onClick={onClick}
       title={label}
       aria-label={label}
-      className="grid h-9 w-9 place-items-center rounded-xl max-[360px]:h-8 max-[360px]:w-8 bg-surface-2 text-base transition hover:brightness-95 active:scale-95"
+      className="grid h-9 w-9 place-items-center rounded-xl max-[360px]:h-8 max-[360px]:w-8 kabarik-k bg-surface text-ink-soft transition hover:text-ink active:scale-95"
     >
       {children}
     </button>
@@ -286,10 +295,15 @@ export function App() {
   const { lastUndo } = store;
   const removed = lastUndo?.gone ? lastUndo : null;
 
+  const dark =
+    store.settings.theme === 'dark' ||
+    (store.settings.theme === 'system' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
+
   const quickActions = (
     <>
       <IconButton label="Günün listesini sesli oku" onClick={() => readAloud()}>
-        🔊
+        <Icon name="sound" />
       </IconButton>
       <IconButton
         label="Günün planını gönder"
@@ -298,11 +312,11 @@ export function App() {
           setShareOpen(true);
         }}
       >
-        📄
+        <Icon name="send" />
       </IconButton>
       {canExit() && (
         <IconButton label="Güvenli çıkış" onClick={() => setExitOpen(true)}>
-          🚪
+          <Icon name="exit" />
         </IconButton>
       )}
     </>
@@ -315,10 +329,10 @@ export function App() {
         <LicenseNotice status={license.status} onOpen={() => setTab('settings')} />
       )}
       {/*
-        Telefonda tek sütun (APK görünümü korunur), masaüstünde geniş ekran
-        iki sütuna açılır. Kırılma noktası 1024px.
+        Telefonda tek sütun (APK görünümü korunur); masaüstünde sekmeler sol
+        menüye taşınır, içerik iki sütuna açılır. Kırılma noktası 1024px.
       */}
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col overflow-hidden lg:max-w-6xl">
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col overflow-hidden lg:max-w-[1400px] lg:flex-row">
       {/*
         Üst barda metin başlık yok: pencere/sekme adı zaten "Timeless — Ödeme
         Asistanı". Kazanılan yer sekmelere ve hızlı eylem simgelerine gidiyor.
@@ -329,33 +343,48 @@ export function App() {
         kesildi. Bu yüzden 480px altında simgeler alttaki "Ödeme ekle"
         düğmesinin yanına iner, üst satır sekmelere kalır.
       */}
-      <header className="safe-top sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-canvas/90 px-3 py-2.5 max-[360px]:gap-1.5 max-[360px]:px-2 backdrop-blur">
-        <nav className="no-scrollbar flex min-w-0 max-[479px]:flex-1 gap-0.5 overflow-x-auto rounded-xl bg-surface-2 p-1 text-xs">
-          {(
-            [
-              ['today', 'Takvim'],
-              ['payments', 'Kayıtlar'],
-              ['report', 'Gelir/Gider'],
-              ['vault', 'Şifreler'],
-              ['settings', 'Ayarlar'],
-            ] as [Tab, string][]
-          ).map(([value, label]) => (
+      <header className="safe-top sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-canvas/90 px-3 py-2.5 max-[360px]:gap-1.5 max-[360px]:px-2 backdrop-blur lg:kabarik lg:static lg:my-5 lg:ml-5 lg:w-56 lg:shrink-0 lg:flex-col lg:items-stretch lg:justify-start lg:gap-6 lg:rounded-3xl lg:border-0 lg:p-4">
+        <div className="hidden items-center gap-2.5 px-1 pt-2 text-lg font-bold tracking-tight lg:flex">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent text-base text-white">T</span>
+          Timeless
+        </div>
+        <nav className="no-scrollbar basik flex min-w-0 max-[479px]:flex-1 gap-0.5 overflow-x-auto rounded-xl p-1 text-xs lg:flex-col lg:gap-1.5 lg:overflow-visible lg:p-0 lg:text-sm lg:shadow-none">
+          {TABS.map(([value, label, icon]) => (
             <button
               key={value}
               onClick={() => setTab(value)}
-              className={`shrink-0 whitespace-nowrap rounded-lg max-[479px]:flex-auto px-2 py-1.5 max-[360px]:px-1.5 font-medium transition ${
-                tab === value ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'
+              aria-current={tab === value ? 'page' : undefined}
+              className={`shrink-0 whitespace-nowrap rounded-lg max-[479px]:flex-auto px-2 py-1.5 max-[360px]:px-1.5 font-medium transition lg:flex lg:items-center lg:gap-3 lg:rounded-xl lg:px-3 lg:py-2.5 ${
+                tab === value
+                  ? 'kabarik-k bg-surface text-ink lg:basik lg:font-semibold'
+                  : 'text-muted hover:text-ink'
               }`}
             >
+              <span className={`hidden lg:block ${tab === value ? 'text-accent' : ''}`}>
+                <Icon name={icon} />
+              </span>
               {label}
             </button>
           ))}
         </nav>
 
-        <div className="flex shrink-0 gap-1 max-[479px]:hidden">{quickActions}</div>
+        <div className="flex shrink-0 gap-1.5 max-[479px]:hidden lg:mt-auto lg:gap-3 lg:px-1">
+          {quickActions}
+        </div>
+        <button
+          onClick={() =>
+            void store.saveSettings({ ...store.settings, theme: dark ? 'light' : 'dark' })
+          }
+          className="kabarik-k hidden items-center gap-3 rounded-xl bg-surface px-3 py-2.5 text-sm font-medium text-ink-soft transition hover:text-ink active:basik lg:flex"
+        >
+          <Icon name={dark ? 'sun' : 'moon'} />
+          {dark ? 'Açık tema' : 'Koyu tema'}
+        </button>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-4 py-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+
+      <main className="flex-1 overflow-y-auto px-4 py-4 lg:px-7 lg:py-6">
         {tab === 'today' && (
           <TodayScreen
             store={store}
@@ -407,17 +436,18 @@ export function App() {
       {/* Geniş ekranda düğme tüm genişliği kaplamasın */}
       {tab !== 'vault' && (
         <div className="safe-bottom border-t border-line bg-surface/90 px-4 py-3 backdrop-blur">
-          <div className="mx-auto flex items-center gap-2 lg:max-w-lg">
-            <Button variant="income" size="lg" full onClick={() => openNew('income')}>
-              + Gelir<span className="max-[479px]:hidden"> ekle</span>
-            </Button>
-            <Button variant="primary" size="lg" full onClick={() => openNew()}>
-              + Ödeme<span className="max-[479px]:hidden"> ekle</span>
-            </Button>
-            <div className="flex shrink-0 gap-1 min-[480px]:hidden">{quickActions}</div>
+          <div className="mx-auto flex items-center gap-4 max-[479px]:gap-2.5 lg:max-w-lg">
+            <AddButton kind="income" onClick={() => openNew('income')}>
+              Gelir<span className="max-[479px]:hidden"> ekle</span>
+            </AddButton>
+            <AddButton kind="expense" onClick={() => openNew()}>
+              Ödeme<span className="max-[479px]:hidden"> ekle</span>
+            </AddButton>
+            <div className="flex shrink-0 gap-1.5 min-[480px]:hidden">{quickActions}</div>
           </div>
         </div>
       )}
+      </div>
 
       {planOpen && (
         <PlanSheet

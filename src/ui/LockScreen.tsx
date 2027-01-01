@@ -72,7 +72,7 @@ function Key({ children, onClick }: { children: React.ReactNode; onClick: () => 
   return (
     <button
       onClick={onClick}
-      className="grid h-14 place-items-center rounded-2xl bg-surface text-xl font-medium ring-1 ring-line transition hover:bg-surface-2 active:scale-95"
+      className="grid h-14 place-items-center rounded-2xl bg-surface text-xl font-medium transition hover:text-accent active:scale-95"
     >
       {children}
     </button>

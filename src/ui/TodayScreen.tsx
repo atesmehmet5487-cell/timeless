@@ -5,10 +5,11 @@
 import * as D from '../domain/date';
 import type { EntryKind } from '../domain/category';
 import type { DayPlan } from '../domain/schedule';
-import { totalsByCurrency } from '../domain/stats';
+import { summarizeCashflow, totalsByCurrency } from '../domain/stats';
 import type { ISODate, Occurrence } from '../domain/types';
 import type { Store } from '../store';
-import { Button, EmptyState } from './components';
+import { MonthCards } from './Charts';
+import { AddButton, EmptyState } from './components';
 import { TotalsBox } from './DateRange';
 import { MonthCalendar } from './MonthCalendar';
 
@@ -35,6 +36,22 @@ export function TodayScreen({
   const isToday = date === store.today;
   const monthRange = [D.startOfMonth(month), D.lastDayOfMonth(month)] as const;
   const monthOccurrences = [...store.incomeRangeFor(...monthRange), ...store.rangeFor(...monthRange)];
+  const monthStats = summarizeCashflow(
+    store.incomes,
+    store.payments,
+    store.overrides,
+    'month',
+    month,
+    {
+      today: store.today,
+      currency: store.settings.defaultCurrency,
+      categories: store.settings,
+    },
+  );
+  const overdue =
+    totalsByCurrency(store.planFor(store.today).overdue).find(
+      (row) => row.currency === store.settings.defaultCurrency,
+    )?.pending ?? 0;
   /**
    * Göreli ifade yalnızca yakın günlerde anlamlı; uzaklarda
    * formatRelativeTR tam tarihi döndürüyor ve başlıkla tekrar ediyordu.
@@ -44,7 +61,13 @@ export function TodayScreen({
     Math.abs(offset) <= 7 ? D.formatRelativeTR(date, store.today) : null;
 
   return (
-    <div className="space-y-4 lg:grid lg:grid-cols-[360px_1fr] lg:items-start lg:gap-6 lg:space-y-0">
+    <div className="lg:space-y-6">
+    {/* Telefonda takvim ilk sırada kalsın diye ay özeti yalnızca geniş ekranda */}
+    <section className="hidden space-y-3 lg:block">
+      <h1 className="px-1 text-2xl font-bold tracking-tight">{monthStats.label}</h1>
+      <MonthCards stats={monthStats} overdue={overdue} />
+    </section>
+    <div className="space-y-4 lg:grid lg:grid-cols-[340px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
       {/* Sol sütun: takvim (masaüstünde sabit genişlik) */}
       <div className="lg:sticky lg:top-2">
       <MonthCalendar
@@ -73,13 +96,13 @@ export function TodayScreen({
           title={isToday ? 'Bugün gelir ya da ödeme yok' : 'Bu güne gelir ya da ödeme yok'}
           hint={`${D.formatLongTR(date, false)} için kayıt ekleyebilirsin.`}
           action={
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button variant="income" onClick={() => onAdd('income')}>
-                + Gelir ekle
-              </Button>
-              <Button variant="primary" onClick={() => onAdd('expense')}>
-                + Ödeme ekle
-              </Button>
+            <div className="flex justify-center gap-4">
+              <AddButton kind="income" onClick={() => onAdd('income')}>
+                Gelir ekle
+              </AddButton>
+              <AddButton kind="expense" onClick={() => onAdd('expense')}>
+                Ödeme ekle
+              </AddButton>
             </div>
           }
         />
@@ -87,6 +110,7 @@ export function TodayScreen({
         <PlanLists incomes={incomes} expenses={expenses} row={row} />
       )}
       </div>
+    </div>
     </div>
   );
 }

@@ -124,7 +124,7 @@ export type AccentName = 'mavi' | 'yesil' | 'mor' | 'turuncu' | 'turkuaz' | 'kir
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export const ACCENTS: { name: AccentName; label: string; swatch: string }[] = [
-  { name: 'mavi', label: 'Mavi', swatch: '#2f6bff' },
+  { name: 'mavi', label: 'Mavi', swatch: '#2159dc' },
   { name: 'yesil', label: 'Yeşil', swatch: '#12a150' },
   { name: 'mor', label: 'Mor', swatch: '#7c5cff' },
   { name: 'turuncu', label: 'Turuncu', swatch: '#ef7611' },

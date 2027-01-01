@@ -244,7 +244,7 @@ export function SettingsScreen({
         <div className="mt-4 border-t border-line pt-3 text-xs text-muted">
           {store.reminders.length > 0 ? (
             <>
-              <span className="text-white">{store.reminders.length}</span> bildirim planlandı.
+              <span className="font-semibold text-ink">{store.reminders.length}</span> bildirim planlandı.
               {next && (
                 <> Sıradaki: {next.title} — {D.formatShortTR(next.date)} {next.time} (
                 {reminderAt(next).toLocaleString('tr-TR', {
