@@ -83,7 +83,7 @@ export interface Override {
   /** Serinin ürettiği özgün tarih — kaydın kimliği budur. */
   originalDate: ISODate;
   status: OccurrenceStatus;
-  /** status === 'deferred' ise taşındığı gün. */
+  /** Ertelendiyse taşındığı gün; sonradan ödenince de saklanır. */
   deferredTo?: ISODate;
   paidAt?: string;
   paidAmount?: number;
@@ -99,7 +99,7 @@ export interface Occurrence {
   payment: Payment;
   /** Serinin ürettiği özgün tarih (override anahtarı). */
   originalDate: ISODate;
-  /** Ekranda göründüğü tarih — ödendiyse ödendiği, ertelendiyse taşındığı gün. */
+  /** Ekranda göründüğü tarih — ertelendiyse taşındığı, erken ödendiyse ödendiği gün. */
   date: ISODate;
   status: OccurrenceStatus;
   /** Başka bir günden ertelenerek ya da ödenerek buraya geldiyse asıl günü. */

@@ -434,7 +434,9 @@ if (!single) {
 
   void app.whenReady().then(() => {
     log(`uygulama hazır — paketli: ${app.isPackaged}`);
-    app.setAppUserModelId('com.timeless.app');
+    // Geliştirme sürümü ayrı kimlik kullanır: yoksa Electron'un Başlat menüsüne
+    // koyduğu kısayol, kurulu programın görev çubuğu simgesini bozuyor
+    app.setAppUserModelId(isDev ? 'com.timeless.app.dev' : 'com.timeless.app');
     registerIpc();
     createWindow();
     createTray();

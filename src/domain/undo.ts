@@ -19,6 +19,8 @@ export type UndoEntry =
       before: Override | undefined;
       /** İşlemden hemen sonraki hâlin damgası; işaret kalktıysa undefined. */
       after: string | undefined;
+      /** Satırı bugünün listesinden kalktı mı (gecikmeli kayıt ödendi)? */
+      gone?: boolean;
     }
   | {
       kind: 'payment';

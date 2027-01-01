@@ -85,7 +85,7 @@ export function App() {
   /** PIN kurulmuşsa uygulama kilitli başlar. */
   const [unlocked, setUnlocked] = useState(false);
 
-  /** Silinen kaydın geri alma şeridi kapatıldıysa o işlem. */
+  /** Satırı kalkan kaydın geri alma şeridi kapatıldıysa o işlem. */
   const [dismissedUndo, setDismissedUndo] = useState<UndoEntry | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
@@ -284,7 +284,7 @@ export function App() {
   }
 
   const { lastUndo } = store;
-  const removed = lastUndo?.kind === 'payment' && lastUndo.gone ? lastUndo : null;
+  const removed = lastUndo?.gone ? lastUndo : null;
 
   const quickActions = (
     <>
@@ -391,7 +391,7 @@ export function App() {
         )}
       </main>
 
-      {/* Silinen kaydın satırı kalmadığı için geri alma burada durur */}
+      {/* Silinen ya da geç ödenen kaydın satırı kalmadığı için geri alma burada durur */}
       {removed && removed !== dismissedUndo && (
         <div className="flex items-center gap-2 border-t border-line bg-warn-soft px-4 py-2 text-sm">
           <span className="min-w-0 flex-1 truncate">Son işlem: {removed.label}</span>

@@ -86,11 +86,12 @@ describe('gelir-gider özeti', () => {
     expect(s.income.otherCurrencies).toEqual([{ currency: 'USD', total: 70 }]);
   });
 
-  it('gün ve haftada yalnızca o dönem; bugün alınan geciken gelir bugüne yazılır', () => {
+  it('gün ve haftada yalnızca o dönem; bugün alınan geciken gelir kendi gününde kalır', () => {
     expect(summary([], 'day').income.total).toBe(500);
     expect(summary([], 'week').income.total).toBe(500);
     const received = [mark(rent, '2026-12-05', { status: 'paid' })];
-    expect(summary(received, 'day').income).toMatchObject({ total: 1500, paid: 1000 });
+    expect(summary(received, 'day').income).toMatchObject({ total: 500, paid: 0 });
+    expect(summary(received, 'month').income).toMatchObject({ total: 1500, paid: 1000 });
   });
 
   it('gelecek aya ertelenen gelir bu aydan çıkar', () => {

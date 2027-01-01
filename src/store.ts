@@ -363,13 +363,26 @@ export function useStore() {
 
   /** Müdahaleyi değiştirir ve önceki hâlini geri alma listesine koyar. */
   const changeOverride = useCallback(
-    async (occurrence: Occurrence, action: string, change: () => Promise<void>) => {
+    async (
+      occurrence: Occurrence,
+      action: string,
+      change: () => Promise<void>,
+      gone = false,
+    ) => {
       const { paymentId, originalDate, payment } = occurrence;
       const before = structuredClone(await findOverride(repo, paymentId, originalDate));
       await change();
       const after = (await findOverride(repo, paymentId, originalDate))?.updatedAt;
       const label = `"${payment.title}" ${action}`;
-      const entry: UndoEntry = { kind: 'override', label, paymentId, originalDate, before, after };
+      const entry: UndoEntry = {
+        kind: 'override',
+        label,
+        paymentId,
+        originalDate,
+        before,
+        after,
+        gone,
+      };
       setUndoStack((stack) => pushUndo(stack, entry));
       await reload();
     },
@@ -409,6 +422,8 @@ export function useStore() {
             ? 'alındı yapıldı'
             : 'ödendi yapıldı',
         () => repo.saveOverride(makeOverride(occurrence, patch)),
+        // Gecikmeli kayıt ödenince kendi gününe döner, bugünden kalkar
+        patch.status === 'paid' && occurrence.overdue,
       ),
     [repo, changeOverride, isIncome],
   );

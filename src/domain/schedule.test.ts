@@ -160,13 +160,13 @@ describe('toplamlar ve müdahale üretimi', () => {
     });
   });
 
-  it('ödendi müdahalesi erteleme tarihini temizler', () => {
+  it('ödendi müdahalesi erteleme tarihini saklar', () => {
     const p = kart();
     const occ = buildOccurrences([p], [], TODAY, TODAY, TODAY)[0];
     const ertelendi = makeOverride(occ, { status: 'deferred', deferredTo: '2026-09-20' });
     const odendi = makeOverride({ ...occ, override: ertelendi }, { status: 'paid' });
     expect(odendi.status).toBe('paid');
-    expect(odendi.deferredTo).toBeUndefined();
+    expect(odendi.deferredTo).toBe('2026-09-20');
     expect(odendi.paidAt).toBeTruthy();
   });
 });

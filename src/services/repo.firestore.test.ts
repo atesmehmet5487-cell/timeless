@@ -184,7 +184,7 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
     expect((await occurrenceOn(computer, p)).status).toBe('paid');
   });
 
-  it('ertelenen kalem ödendi yapılınca erteleme tarihi kalmaz', async () => {
+  it('ertelenen kalem ödendi yapılınca ertelendiği gün saklanır', async () => {
     const p = payment();
     await phone.savePayment(p);
     await phone.saveOverride(
@@ -194,7 +194,7 @@ describe('bulut eşitlemesi (telefon ↔ bilgisayar)', () => {
 
     const [override] = await phone.listOverrides();
     expect(override.status).toBe('paid');
-    expect(override.deferredTo).toBeUndefined();
+    expect(override.deferredTo).toBe('2026-09-20');
   });
 
   it('kategori adı ve silinen kategoriler öbür cihaza geçer', async () => {
